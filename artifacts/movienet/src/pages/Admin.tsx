@@ -90,7 +90,15 @@ export function Admin() {
         credentials: "include",
       });
       const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      if (!r.ok) {
+        const msg =
+          data?.message ||
+          data?.error ||
+          data?.data?.message ||
+          data?.data?.error ||
+          (r.status === 409 ? "Crawler already running — hit Stop all first" : `HTTP ${r.status}`);
+        throw new Error(msg);
+      }
       return data;
     },
     [getToken]
@@ -254,14 +262,37 @@ export function Admin() {
         }
       } else {
         const key = t0 as "movie" | "tv" | "anime";
-        const d = await api("/api/admin/crawler/start", {
-          method: "POST",
-          body: JSON.stringify({
-            type: t0,
-            pages: Number(pages) || 0,
-            startPage: parseStartPage(startPages[key] ?? ""),
-          }),
-        });
+        let d: any;
+        try {
+          d = await api("/api/admin/crawler/start", {
+            method: "POST",
+            body: JSON.stringify({
+              type: t0,
+              pages: Number(pages) || 0,
+              startPage: parseStartPage(startPages[key] ?? ""),
+            }),
+          });
+        } catch (e: any) {
+          const msg = String(e?.message || e);
+          // Auto recover from stuck already_running
+          if (/already running|already_running|409/i.test(msg)) {
+            await api("/api/admin/crawler/stop", {
+              method: "POST",
+              body: JSON.stringify({ type: t0 }),
+            }).catch(() => null);
+            await new Promise((r) => setTimeout(r, 800));
+            d = await api("/api/admin/crawler/start", {
+              method: "POST",
+              body: JSON.stringify({
+                type: t0,
+                pages: Number(pages) || 0,
+                startPage: parseStartPage(startPages[key] ?? ""),
+              }),
+            });
+          } else {
+            throw e;
+          }
+        }
         if (d?.results && Array.isArray(d.results)) {
           const fails = d.results.filter((r: any) => !r.ok);
           if (fails.length) {
