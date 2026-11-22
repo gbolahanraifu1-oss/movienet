@@ -32,13 +32,10 @@ type UserRow = {
   banned?: boolean;
 };
 
-type EndpointStatus = {
-  ok?: boolean;
-  routedTo?: string | null;
-  running?: boolean;
+type CrawlerStatus = {
+  success?: boolean;
   entries?: number;
-  cacheByType?: Record<string, number>;
-  error?: string | null;
+  sample?: string[];
   crawler?: {
     running?: boolean;
     isCrawling?: boolean;
@@ -50,24 +47,13 @@ type EndpointStatus = {
     skipped?: number;
     failed?: number;
     lastTitle?: string | null;
+    startedAt?: string | null;
+    finishedAt?: string | null;
+    cacheEntries?: number;
+    cacheByType?: Record<string, number>;
     logs?: string[];
-    lastProgress?: { page?: number; type?: string };
+    stopRequested?: boolean;
   };
-};
-
-type CrawlerStatus = {
-  success?: boolean;
-  anyRunning?: boolean;
-  totalEntries?: number;
-  entries?: number;
-  cacheByType?: Record<string, number>;
-  endpoints?: {
-    movie?: EndpointStatus;
-    tv?: EndpointStatus;
-    anime?: EndpointStatus;
-  };
-  crawler?: EndpointStatus["crawler"];
-  routedTo?: string;
 };
 
 export function Admin() {
@@ -142,7 +128,7 @@ export function Admin() {
 
   const loadCrawl = useCallback(async () => {
     try {
-      const d = await api("/api/admin/crawler/status");
+      const d = await api(`/api/admin/crawler/status?type=${crawlTarget}`);
       setCrawl(d);
       const lp = d?.crawler?.lastProgress || d?.lastProgress;
       if (lp?.page && Number(lp.page) > 0) {
@@ -153,7 +139,7 @@ export function Admin() {
     } catch (e: any) {
       setErr(e.message);
     }
-  }, [api]);
+  }, [api, crawlTarget]);
 
   useEffect(() => {
     loadMe();
@@ -211,23 +197,17 @@ export function Admin() {
   async function startCrawl(type: string) {
     setBusy(true);
     setErr(null);
-    const t0 = type === "series" ? "tv" : type;
-    if (t0 === "movie" || t0 === "tv" || t0 === "anime") setCrawlTarget(t0);
+    const t = (type === "series" ? "tv" : type) as "movie" | "tv" | "anime";
+    setCrawlTarget(t);
     try {
-      const d = await api("/api/admin/crawler/start", {
+      await api("/api/admin/crawler/start", {
         method: "POST",
         body: JSON.stringify({
-          type: t0,
+          type,
           pages: Number(pages),
           startPage: Math.max(1, Number(startPage) || 1),
         }),
       });
-      if (d?.results) {
-        const fails = (d.results as any[]).filter((r) => !r.ok);
-        if (fails.length) {
-          setErr(fails.map((f) => `${f.type}: ${f.error || "failed"}`).join(" · "));
-        }
-      }
       await loadCrawl();
     } catch (e: any) {
       setErr(e.message);
@@ -290,7 +270,8 @@ export function Admin() {
     );
   }
 
-  const anyRunning = !!crawl?.anyRunning;
+  const c = crawl?.crawler;
+  const running = !!(c?.running || c?.isCrawling);
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white pb-24">
@@ -326,27 +307,29 @@ export function Admin() {
         </div>
 
         {tab === "crawler" && (
-          <div className="space-y-5">
-            {/* Controls */}
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 space-y-4">
-              <div className="flex items-start justify-between gap-3">
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="font-semibold text-lg">Crawlers</p>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    Movies · Series · Anime run on separate servers. Status polls all every 4s.
+                  <p className="font-semibold">Cache crawler</p>
+                  <p className="text-xs text-zinc-500">
+                    Movies → main · Series → SERIES_API_BASE · Anime → ANIME_API_BASE. Status every 4s.
                   </p>
+                  {crawl?.routedTo && (
+                    <p className="text-[10px] text-violet-400 font-mono mt-1">→ {String((crawl as any).routedTo)}</p>
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={loadCrawl}
-                  className="text-zinc-400 hover:text-white p-2 rounded-lg border border-white/10"
-                  title="Refresh all"
+                  className="text-zinc-400 hover:text-white p-2"
+                  title="Refresh"
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <label className="text-xs text-zinc-400">Pages</label>
                 <input
                   type="number"
@@ -355,175 +338,95 @@ export function Admin() {
                   value={pages}
                   onChange={(e) => setPages(Number(e.target.value))}
                   className="w-20 rounded-lg bg-zinc-950 border border-white/10 px-2 py-1.5 text-sm"
+                  title="0 or 500 = deep crawl"
                 />
-                <label className="text-xs text-zinc-400">Start page</label>
+                <span className="text-[10px] text-zinc-500">0 = max depth</span>
+                <label className="text-xs text-zinc-400 w-full sm:w-auto">Start from page #</label>
                 <input
                   type="number"
                   min={1}
                   max={500}
                   value={startPage}
                   onChange={(e) => setStartPage(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-24 rounded-lg bg-zinc-950 border border-violet-500/40 px-2 py-1.5 text-sm text-violet-200"
+                  placeholder="e.g. 200"
+                  className="w-24 rounded-lg bg-zinc-950 border border-violet-500/50 px-2 py-1.5 text-sm text-violet-200"
+                  title="Enter TMDB page to resume from after reboot (1–500)"
                 />
+                <span className="text-[10px] text-violet-400/80">type page number then Start</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {(
-                  [
-                    ["movie", "Movies", "main VPS"],
-                    ["tv", "Series", "Spaceify"],
-                    ["anime", "Anime", "anime VPS"],
-                  ] as const
-                ).map(([type, label, host]) => (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {([
+                  ["movie", "Movies (main VPS)"],
+                  ["tv", "Series (Spaceify)"],
+                  ["anime", "Anime (anime VPS)"],
+                ] as const).map(([type, label]) => (
                   <button
                     key={type}
                     type="button"
-                    disabled={busy}
+                    disabled={busy || running}
                     onClick={() => startCrawl(type)}
-                    className="flex flex-col items-start gap-0.5 rounded-xl bg-violet-600/90 hover:bg-violet-500 disabled:opacity-40 px-4 py-3 text-left"
+                    className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 disabled:opacity-40 hover:bg-violet-500 py-3 text-sm font-semibold"
                   >
-                    <span className="flex items-center gap-2 text-sm font-semibold">
-                      <Play className="w-4 h-4" /> Start {label}
-                    </span>
-                    <span className="text-[10px] text-violet-200/80">{host}</span>
+                    <Play className="w-4 h-4" />
+                    Start {label}
                   </button>
                 ))}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => startCrawl("all")}
-                  className="flex flex-col items-start gap-0.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 disabled:opacity-40 px-4 py-3 text-left sm:col-span-2"
-                >
-                  <span className="flex items-center gap-2 text-sm font-semibold">
-                    <Play className="w-4 h-4" /> Start all 3
-                  </span>
-                  <span className="text-[10px] text-emerald-100/80">Movie + Series + Anime at once</span>
-                </button>
               </div>
 
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !running}
                 onClick={stopCrawl}
                 className="w-full flex items-center justify-center gap-2 rounded-xl border border-red-500/40 text-red-300 disabled:opacity-40 py-2.5 text-sm"
               >
-                <Square className="w-4 h-4" /> Stop all crawlers
+                <Square className="w-4 h-4" /> Stop crawler
               </button>
             </div>
 
-            {/* Combined totals */}
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4">
-            {crawl && (crawl as any).env && (
-              <div className="rounded-xl border border-white/10 bg-zinc-900/80 px-3 py-2 text-[11px] text-zinc-400 space-y-1 font-mono break-all">
-                <p className="font-semibold text-zinc-200 font-sans">Scraper targets</p>
-                <p>movie → {(crawl as any).env.movieUrl || "—"}</p>
-                <p>
-                  series → {(crawl as any).env.seriesUrl || "—"}{" "}
-                  {(crawl as any).env.seriesDedicated ? "" : "(same host)"}
-                </p>
-                <p>
-                  anime → {(crawl as any).env.animeUrl || "—"}{" "}
-                  {(crawl as any).env.animeDedicated ? "" : "(same host)"}
-                </p>
-                <p className="font-sans">API_SECRET: {(crawl as any).env.hasSecret ? "set" : "MISSING"}</p>
+            {(c?.lastProgress?.page || crawl?.crawler?.lastProgress?.page) && (
+              <div className="rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-3 text-sm text-violet-200">
+                Last saved progress:{" "}
+                <strong>
+                  page {c?.lastProgress?.page ?? crawl?.crawler?.lastProgress?.page}
+                  {c?.lastProgress?.type || crawl?.crawler?.lastProgress?.type
+                    ? ` (${c?.lastProgress?.type ?? crawl?.crawler?.lastProgress?.type})`
+                    : ""}
+                </strong>
+                {" — "}set Jump to page and Start to resume after reboot.
               </div>
             )}
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              <Stat label="Status" value={running ? "RUNNING" : "Idle"} hot={running} />
+              <Stat label="Type" value={c?.type || "—"} />
+              <Stat label="Page" value={c?.page == null ? "—" : String(c.page) + "/" + String(c.maxPages != null ? c.maxPages : "?")} />
+              <Stat label="Endpoint" value={c?.endpoint || "—"} />
+              <Stat label="Saved" value={String(c?.saved ?? 0)} />
+              <Stat label="Skipped" value={String(c?.skipped ?? 0)} />
+              <Stat label="Failed" value={String(c?.failed ?? 0)} />
+              <Stat label="Last title" value={c?.lastTitle || "—"} />
+            </div>
 
-              <p className="text-sm font-semibold mb-3">Combined cache (all servers)</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="rounded-xl bg-zinc-950 border border-white/5 px-3 py-2.5">
-                  <p className="text-[10px] uppercase text-zinc-500">Total entries</p>
-                  <p className="font-mono font-bold text-lg">{crawl?.totalEntries ?? crawl?.entries ?? "—"}</p>
-                </div>
-                {Object.entries(crawl?.cacheByType || {}).map(([k, v]) => (
-                  <div key={k} className="rounded-xl bg-zinc-950 border border-white/5 px-3 py-2.5">
-                    <p className="text-[10px] uppercase text-zinc-500">{k}</p>
-                    <p className="font-mono font-bold text-lg">{v}</p>
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4">
+              <p className="text-sm font-semibold mb-2">Cache totals</p>
+              <p className="text-xs text-zinc-500 mb-2">
+                Entries: {crawl?.entries ?? c?.cacheEntries ?? "—"}
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+                {Object.entries(c?.cacheByType || {}).map(([k, v]) => (
+                  <div key={k} className="rounded-lg bg-zinc-950/80 border border-white/5 px-3 py-2">
+                    <p className="text-zinc-500 text-[10px] uppercase">{k}</p>
+                    <p className="font-mono font-semibold">{v}</p>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Per-endpoint panels */}
-            <div className="grid gap-3">
-              {(
-                [
-                  ["movie", "Movies", "MOVIE_API_BASE"],
-                  ["tv", "Series", "SERIES_API_BASE"],
-                  ["anime", "Anime", "ANIME_API_BASE"],
-                ] as const
-              ).map(([key, label]) => {
-                const ep = crawl?.endpoints?.[key];
-                const c = ep?.crawler;
-                const running = !!(ep?.running || c?.running || c?.isCrawling);
-                return (
-                  <div
-                    key={key}
-                    className={`rounded-2xl border p-4 space-y-3 ${
-                      running
-                        ? "border-emerald-500/40 bg-emerald-500/5"
-                        : "border-white/10 bg-zinc-900/50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-sm">{label}</p>
-                        <p className="text-[10px] font-mono text-zinc-500 truncate max-w-[240px]">
-                          {ep?.routedTo || ep?.error || "waiting for status…"}
-                        </p>
-                      </div>
-                      <span
-                        className={`text-[11px] font-bold uppercase tracking-wide px-2.5 py-1 rounded-full ${
-                          running
-                            ? "bg-emerald-500/20 text-emerald-400"
-                            : ep?.error
-                              ? "bg-red-500/15 text-red-400"
-                              : "bg-zinc-800 text-zinc-400"
-                        }`}
-                      >
-                        {running ? "RUNNING" : ep?.error ? "ERR" : "Idle"}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
-                      <div className="rounded-lg bg-black/40 px-2 py-1.5">
-                        <p className="text-zinc-500 text-[9px]">Page</p>
-                        <p className="font-mono">
-                          {c?.page != null ? `${c.page}/${c.maxPages ?? "?"}` : "—"}
-                        </p>
-                      </div>
-                      <div className="rounded-lg bg-black/40 px-2 py-1.5">
-                        <p className="text-zinc-500 text-[9px]">Saved</p>
-                        <p className="font-mono">{c?.saved ?? 0}</p>
-                      </div>
-                      <div className="rounded-lg bg-black/40 px-2 py-1.5">
-                        <p className="text-zinc-500 text-[9px]">Skip</p>
-                        <p className="font-mono">{c?.skipped ?? 0}</p>
-                      </div>
-                      <div className="rounded-lg bg-black/40 px-2 py-1.5">
-                        <p className="text-zinc-500 text-[9px]">Fail</p>
-                        <p className="font-mono">{c?.failed ?? 0}</p>
-                      </div>
-                      <div className="rounded-lg bg-black/40 px-2 py-1.5 col-span-2">
-                        <p className="text-zinc-500 text-[9px]">Entries on box</p>
-                        <p className="font-mono">{ep?.entries ?? 0}</p>
-                      </div>
-                    </div>
-
-                    {c?.lastTitle && (
-                      <p className="text-[11px] text-zinc-400 truncate">Last: {c.lastTitle}</p>
-                    )}
-                    {c?.logs && c.logs.length > 0 && (
-                      <pre className="text-[10px] leading-relaxed text-emerald-400/80 max-h-28 overflow-auto font-mono whitespace-pre-wrap bg-black/50 rounded-xl p-2">
-                        {c.logs.slice(-12).join("\n")}
-                      </pre>
-                    )}
-                    {ep?.error && !running && (
-                      <p className="text-[11px] text-red-400">{ep.error}</p>
-                    )}
-                  </div>
-                );
-              })}
+            <div className="rounded-2xl border border-white/10 bg-black/60 p-3">
+              <p className="text-xs text-zinc-500 mb-2">Live logs</p>
+              <pre className="text-[11px] leading-relaxed text-emerald-400/90 max-h-64 overflow-auto font-mono whitespace-pre-wrap">
+                {(c?.logs && c.logs.length ? c.logs : ["No logs yet — start a crawler"]).join("\n")}
+              </pre>
             </div>
           </div>
         )}
