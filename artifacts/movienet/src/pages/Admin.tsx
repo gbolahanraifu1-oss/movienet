@@ -91,6 +91,7 @@ export function Admin() {
   const [pages, setPages] = useState(3);
   const [startPage, setStartPage] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [crawlTarget, setCrawlTarget] = useState<"movie" | "tv" | "anime">("movie");
 
   const loadMe = useCallback(async () => {
     if (!isLoaded) return;
@@ -127,7 +128,7 @@ export function Admin() {
 
   const loadCrawl = useCallback(async () => {
     try {
-      const d = await api("/api/admin/crawler/status");
+      const d = await api(`/api/admin/crawler/status?type=${crawlTarget}`);
       setCrawl(d);
       const lp = d?.crawler?.lastProgress || d?.lastProgress;
       if (lp?.page && Number(lp.page) > 0) {
@@ -138,7 +139,7 @@ export function Admin() {
     } catch (e: any) {
       setErr(e.message);
     }
-  }, [api]);
+  }, [api, crawlTarget]);
 
   useEffect(() => {
     loadMe();
@@ -196,6 +197,8 @@ export function Admin() {
   async function startCrawl(type: string) {
     setBusy(true);
     setErr(null);
+    const t = (type === "series" ? "tv" : type) as "movie" | "tv" | "anime";
+    setCrawlTarget(t);
     try {
       await api("/api/admin/crawler/start", {
         method: "POST",
@@ -310,8 +313,11 @@ export function Admin() {
                 <div>
                   <p className="font-semibold">Cache crawler</p>
                   <p className="text-xs text-zinc-500">
-                    Start one category at a time. Status refreshes every 4s.
+                    Movies → main · Series → SERIES_API_BASE · Anime → ANIME_API_BASE. Status every 4s.
                   </p>
+                  {crawl?.routedTo && (
+                    <p className="text-[10px] text-violet-400 font-mono mt-1">→ {String((crawl as any).routedTo)}</p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -350,7 +356,11 @@ export function Admin() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {(["movie", "tv", "anime"] as const).map((type) => (
+                {([
+                  ["movie", "Movies (main VPS)"],
+                  ["tv", "Series (Spaceify)"],
+                  ["anime", "Anime (anime VPS)"],
+                ] as const).map(([type, label]) => (
                   <button
                     key={type}
                     type="button"
@@ -359,7 +369,7 @@ export function Admin() {
                     className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 disabled:opacity-40 hover:bg-violet-500 py-3 text-sm font-semibold"
                   >
                     <Play className="w-4 h-4" />
-                    Start {type === "tv" ? "Series/TV" : type}
+                    Start {label}
                   </button>
                 ))}
               </div>
