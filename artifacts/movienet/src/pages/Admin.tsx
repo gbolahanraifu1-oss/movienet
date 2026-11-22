@@ -414,12 +414,18 @@ export function Admin() {
             {/* Combined totals */}
             <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4">
             {crawl && (crawl as any).env && (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 space-y-1">
-                <p className="font-semibold">API env (api-server, not web)</p>
-                <p>MOVIE_API_BASE: {(crawl as any).env.movie ? "✓" : "✗ missing"}</p>
-                <p>SERIES_API_BASE: {(crawl as any).env.series ? "✓" : "✗ missing"}</p>
-                <p>ANIME_API_BASE: {(crawl as any).env.anime ? "✓" : "✗ missing"}</p>
-                <p>API_SECRET: {(crawl as any).env.hasSecret ? "✓" : "✗ missing"}</p>
+              <div className="rounded-xl border border-white/10 bg-zinc-900/80 px-3 py-2 text-[11px] text-zinc-400 space-y-1 font-mono break-all">
+                <p className="font-semibold text-zinc-200 font-sans">Scraper targets</p>
+                <p>movie → {(crawl as any).env.movieUrl || "—"}</p>
+                <p>
+                  series → {(crawl as any).env.seriesUrl || "—"}{" "}
+                  {(crawl as any).env.seriesDedicated ? "" : "(same host)"}
+                </p>
+                <p>
+                  anime → {(crawl as any).env.animeUrl || "—"}{" "}
+                  {(crawl as any).env.animeDedicated ? "" : "(same host)"}
+                </p>
+                <p className="font-sans">API_SECRET: {(crawl as any).env.hasSecret ? "set" : "MISSING"}</p>
               </div>
             )}
 
