@@ -34,8 +34,23 @@ type UserRow = {
 
 type CrawlerStatus = {
   success?: boolean;
+  anyRunning?: boolean;
+  totalEntries?: number;
   entries?: number;
   sample?: string[];
+  cacheByType?: Record<string, number>;
+  endpoints?: Record<
+    string,
+    {
+      ok?: boolean;
+      routedTo?: string | null;
+      running?: boolean;
+      entries?: number;
+      error?: string | null;
+      crawler?: CrawlerStatus["crawler"];
+      cacheByType?: Record<string, number>;
+    }
+  >;
   crawler?: {
     running?: boolean;
     isCrawling?: boolean;
@@ -89,7 +104,8 @@ export function Admin() {
   const [err, setErr] = useState<string | null>(null);
   const [crawl, setCrawl] = useState<CrawlerStatus | null>(null);
   const [pages, setPages] = useState(3);
-  const [startPage, setStartPage] = useState(1);
+  /** Per-endpoint start page — free text so user can clear and type 200, 300, etc. */
+  const [startPages, setStartPages] = useState({ movie: "", tv: "", anime: "" });
   const [busy, setBusy] = useState(false);
   const [crawlTarget, setCrawlTarget] = useState<"movie" | "tv" | "anime">("movie");
 
@@ -128,18 +144,24 @@ export function Admin() {
 
   const loadCrawl = useCallback(async () => {
     try {
-      const d = await api(`/api/admin/crawler/status?type=${crawlTarget}`);
+      const d = await api("/api/admin/crawler/status");
       setCrawl(d);
-      const lp = d?.crawler?.lastProgress || d?.lastProgress;
-      if (lp?.page && Number(lp.page) > 0) {
-        // suggest resume: next page after last saved
-        const suggest = Math.max(1, Number(lp.page));
-        setStartPage((prev) => (prev === 1 ? suggest : prev));
-      }
+      // Suggest start pages from each endpoint last progress (only if field empty)
+      const eps = d?.endpoints || {};
+      setStartPages((prev) => {
+        const next = { ...prev };
+        for (const key of ["movie", "tv", "anime"] as const) {
+          if (next[key] !== "") continue;
+          const lp = eps[key]?.crawler?.lastProgress || eps[key]?.crawler?.page;
+          const page = typeof lp === "object" ? lp?.page : lp;
+          if (page && Number(page) > 0) next[key] = String(page);
+        }
+        return next;
+      });
     } catch (e: any) {
       setErr(e.message);
     }
-  }, [api, crawlTarget]);
+  }, [api]);
 
   useEffect(() => {
     loadMe();
@@ -194,20 +216,63 @@ export function Admin() {
     loadUsers();
   }
 
+  function parseStartPage(raw: string): number {
+    const n = parseInt(String(raw).trim(), 10);
+    if (!Number.isFinite(n) || n < 1) return 1;
+    return n;
+  }
+
   async function startCrawl(type: string) {
     setBusy(true);
     setErr(null);
-    const t = (type === "series" ? "tv" : type) as "movie" | "tv" | "anime";
-    setCrawlTarget(t);
+    const t0 = type === "series" ? "tv" : type;
+    if (t0 === "movie" || t0 === "tv" || t0 === "anime") {
+      setCrawlTarget(t0);
+    }
     try {
-      await api("/api/admin/crawler/start", {
-        method: "POST",
-        body: JSON.stringify({
-          type,
-          pages: Number(pages),
-          startPage: Math.max(1, Number(startPage) || 1),
-        }),
-      });
+      if (t0 === "all") {
+        // start each with its own start page
+        const results: any[] = [];
+        for (const key of ["movie", "tv", "anime"] as const) {
+          try {
+            const d = await api("/api/admin/crawler/start", {
+              method: "POST",
+              body: JSON.stringify({
+                type: key,
+                pages: Number(pages) || 0,
+                startPage: parseStartPage(startPages[key]),
+              }),
+            });
+            results.push({ type: key, ok: true, data: d });
+          } catch (e: any) {
+            results.push({ type: key, ok: false, error: e.message });
+          }
+        }
+        const fails = results.filter((r) => !r.ok);
+        if (fails.length) {
+          setErr(fails.map((f) => `${f.type}: ${f.error}`).join(" · "));
+        }
+      } else {
+        const key = t0 as "movie" | "tv" | "anime";
+        const d = await api("/api/admin/crawler/start", {
+          method: "POST",
+          body: JSON.stringify({
+            type: t0,
+            pages: Number(pages) || 0,
+            startPage: parseStartPage(startPages[key] ?? ""),
+          }),
+        });
+        if (d?.results && Array.isArray(d.results)) {
+          const fails = d.results.filter((r: any) => !r.ok);
+          if (fails.length) {
+            setErr(
+              fails
+                .map((f: any) => `${f.type}: ${f.error || f.data?.error || "fail"}`)
+                .join(" · ")
+            );
+          }
+        }
+      }
       await loadCrawl();
     } catch (e: any) {
       setErr(e.message);
@@ -270,12 +335,10 @@ export function Admin() {
     );
   }
 
-  const c = crawl?.crawler;
-  const running = !!(c?.running || c?.isCrawling);
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white pb-24">
-      <div className="max-w-3xl mx-auto px-4 pt-8 space-y-6">
+      <div className="max-w-6xl mx-auto px-4 pt-8 space-y-6">
         <h1 className="text-2xl font-bold">Admin</h1>
 
         {err && (
@@ -307,126 +370,169 @@ export function Admin() {
         </div>
 
         {tab === "crawler" && (
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="font-semibold">Cache crawler</p>
-                  <p className="text-xs text-zinc-500">
-                    Movies → main · Series → SERIES_API_BASE · Anime → ANIME_API_BASE. Status every 4s.
-                  </p>
-                  {crawl?.routedTo && (
-                    <p className="text-[10px] text-violet-400 font-mono mt-1">→ {String((crawl as any).routedTo)}</p>
-                  )}
-                </div>
+          <div className="space-y-5">
+            {/* Global pages depth */}
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 flex flex-wrap items-center gap-4">
+              <div>
+                <p className="font-semibold">Crawlers</p>
+                <p className="text-xs text-zinc-500">Each box has its own start page. Leave blank = page 1.</p>
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
+                <label className="text-xs text-zinc-400">Max pages</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={pages === 0 ? "" : String(pages)}
+                  onChange={(e) => {
+                    const v = e.target.value.replace(/[^\d]/g, "");
+                    setPages(v === "" ? 0 : Number(v));
+                  }}
+                  placeholder="0 = deep"
+                  className="w-24 rounded-lg bg-zinc-950 border border-white/10 px-2 py-1.5 text-sm"
+                />
                 <button
                   type="button"
                   onClick={loadCrawl}
-                  className="text-zinc-400 hover:text-white p-2"
+                  className="p-2 rounded-lg border border-white/10 text-zinc-400 hover:text-white"
                   title="Refresh"
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
               </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-xs text-zinc-400">Pages</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={500}
-                  value={pages}
-                  onChange={(e) => setPages(Number(e.target.value))}
-                  className="w-20 rounded-lg bg-zinc-950 border border-white/10 px-2 py-1.5 text-sm"
-                  title="0 or 500 = deep crawl"
-                />
-                <span className="text-[10px] text-zinc-500">0 = max depth</span>
-                <label className="text-xs text-zinc-400 w-full sm:w-auto">Start from page #</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={startPage}
-                  onChange={(e) => setStartPage(Math.max(1, Number(e.target.value) || 1))}
-                  placeholder="e.g. 200"
-                  className="w-24 rounded-lg bg-zinc-950 border border-violet-500/50 px-2 py-1.5 text-sm text-violet-200"
-                  title="Enter TMDB page to resume from after reboot (1–500)"
-                />
-                <span className="text-[10px] text-violet-400/80">type page number then Start</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {([
-                  ["movie", "Movies (main VPS)"],
-                  ["tv", "Series (Spaceify)"],
-                  ["anime", "Anime (anime VPS)"],
-                ] as const).map(([type, label]) => (
-                  <button
-                    key={type}
-                    type="button"
-                    disabled={busy || running}
-                    onClick={() => startCrawl(type)}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 disabled:opacity-40 hover:bg-violet-500 py-3 text-sm font-semibold"
-                  >
-                    <Play className="w-4 h-4" />
-                    Start {label}
-                  </button>
-                ))}
-              </div>
-
               <button
                 type="button"
-                disabled={busy || !running}
-                onClick={stopCrawl}
-                className="w-full flex items-center justify-center gap-2 rounded-xl border border-red-500/40 text-red-300 disabled:opacity-40 py-2.5 text-sm"
+                disabled={busy}
+                onClick={() => startCrawl("all")}
+                className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-emerald-600 disabled:opacity-40 hover:bg-emerald-500 px-5 py-2.5 text-sm font-semibold"
               >
-                <Square className="w-4 h-4" /> Stop crawler
+                <Play className="w-4 h-4" /> Start all 3
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={stopCrawl}
+                className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl border border-red-500/40 text-red-300 disabled:opacity-40 px-5 py-2.5 text-sm"
+              >
+                <Square className="w-4 h-4" /> Stop all
               </button>
             </div>
 
-            {(c?.lastProgress?.page || crawl?.crawler?.lastProgress?.page) && (
-              <div className="rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-3 text-sm text-violet-200">
-                Last saved progress:{" "}
-                <strong>
-                  page {c?.lastProgress?.page ?? crawl?.crawler?.lastProgress?.page}
-                  {c?.lastProgress?.type || crawl?.crawler?.lastProgress?.type
-                    ? ` (${c?.lastProgress?.type ?? crawl?.crawler?.lastProgress?.type})`
-                    : ""}
-                </strong>
-                {" — "}set Jump to page and Start to resume after reboot.
-              </div>
-            )}
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-              <Stat label="Status" value={running ? "RUNNING" : "Idle"} hot={running} />
-              <Stat label="Type" value={c?.type || "—"} />
-              <Stat label="Page" value={c?.page == null ? "—" : String(c.page) + "/" + String(c.maxPages != null ? c.maxPages : "?")} />
-              <Stat label="Endpoint" value={c?.endpoint || "—"} />
-              <Stat label="Saved" value={String(c?.saved ?? 0)} />
-              <Stat label="Skipped" value={String(c?.skipped ?? 0)} />
-              <Stat label="Failed" value={String(c?.failed ?? 0)} />
-              <Stat label="Last title" value={c?.lastTitle || "—"} />
-            </div>
-
+            {/* Combined totals */}
             <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4">
-              <p className="text-sm font-semibold mb-2">Cache totals</p>
-              <p className="text-xs text-zinc-500 mb-2">
-                Entries: {crawl?.entries ?? c?.cacheEntries ?? "—"}
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
-                {Object.entries(c?.cacheByType || {}).map(([k, v]) => (
-                  <div key={k} className="rounded-lg bg-zinc-950/80 border border-white/5 px-3 py-2">
-                    <p className="text-zinc-500 text-[10px] uppercase">{k}</p>
-                    <p className="font-mono font-semibold">{v}</p>
+              <p className="text-sm font-semibold mb-3">Combined cache</p>
+              <div className="flex flex-wrap gap-3">
+                <div className="rounded-xl bg-zinc-950 border border-white/5 px-4 py-2 min-w-[100px]">
+                  <p className="text-[10px] uppercase text-zinc-500">Total</p>
+                  <p className="font-mono font-bold text-lg">{crawl?.totalEntries ?? crawl?.entries ?? "—"}</p>
+                </div>
+                {Object.entries(crawl?.cacheByType || {}).map(([k, v]) => (
+                  <div key={k} className="rounded-xl bg-zinc-950 border border-white/5 px-4 py-2 min-w-[90px]">
+                    <p className="text-[10px] uppercase text-zinc-500">{k}</p>
+                    <p className="font-mono font-bold text-lg">{v as any}</p>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-black/60 p-3">
-              <p className="text-xs text-zinc-500 mb-2">Live logs</p>
-              <pre className="text-[11px] leading-relaxed text-emerald-400/90 max-h-64 overflow-auto font-mono whitespace-pre-wrap">
-                {(c?.logs && c.logs.length ? c.logs : ["No logs yet — start a crawler"]).join("\n")}
-              </pre>
+            {/* 3 endpoint cards — side by side on md+ */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {(
+                [
+                  ["movie", "Movies"],
+                  ["tv", "Series"],
+                  ["anime", "Anime"],
+                ] as const
+              ).map(([key, label]) => {
+                const ep = crawl?.endpoints?.[key];
+                const ec = ep?.crawler;
+                const run = !!(ep?.running || ec?.running || ec?.isCrawling);
+                const configured = !!(ep?.routedTo && !String(ep?.error || "").match(/not set|not configured/i));
+                // red = no url, yellow = idle configured, green = running
+                const badge = run
+                  ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
+                  : configured
+                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                    : "bg-red-500/20 text-red-400 border-red-500/40";
+                const badgeLabel = run ? "RUNNING" : configured ? "READY" : "NO URL";
+                const cardBorder = run
+                  ? "border-emerald-500/40"
+                  : configured
+                    ? "border-amber-500/25"
+                    : "border-red-500/30";
+
+                return (
+                  <div
+                    key={key}
+                    className={`rounded-2xl border ${cardBorder} bg-zinc-900/60 p-4 flex flex-col gap-3`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold">{label}</p>
+                        <p className="text-[10px] font-mono text-zinc-500 truncate" title={ep?.routedTo || ""}>
+                          {ep?.routedTo || ep?.error || "—"}
+                        </p>
+                      </div>
+                      <span className={`shrink-0 text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full border ${badge}`}>
+                        {badgeLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-center text-xs">
+                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
+                        <p className="text-zinc-500 text-[9px]">Page</p>
+                        <p className="font-mono font-semibold">
+                          {ec?.page != null ? `${ec.page}/${ec.maxPages ?? "?"}` : "—"}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
+                        <p className="text-zinc-500 text-[9px]">Entries</p>
+                        <p className="font-mono font-semibold">{ep?.entries ?? 0}</p>
+                      </div>
+                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
+                        <p className="text-zinc-500 text-[9px]">Saved</p>
+                        <p className="font-mono">{ec?.saved ?? 0}</p>
+                      </div>
+                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
+                        <p className="text-zinc-500 text-[9px]">Fail</p>
+                        <p className="font-mono">{ec?.failed ?? 0}</p>
+                      </div>
+                    </div>
+
+                    {ec?.lastTitle && (
+                      <p className="text-[11px] text-zinc-400 truncate">Last: {ec.lastTitle}</p>
+                    )}
+
+                    <div className="mt-auto space-y-2 pt-1">
+                      <label className="text-[10px] text-zinc-500 uppercase">Start from page</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={startPages[key]}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(/[^\d]/g, "");
+                          setStartPages((s) => ({ ...s, [key]: v }));
+                        }}
+                        placeholder="e.g. 200"
+                        className="w-full rounded-lg bg-zinc-950 border border-violet-500/40 px-3 py-2 text-sm text-violet-100 font-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => startCrawl(key)}
+                        className="w-full flex items-center justify-center gap-2 rounded-xl bg-violet-600 disabled:opacity-40 hover:bg-violet-500 py-2.5 text-sm font-semibold"
+                      >
+                        <Play className="w-4 h-4" /> Start {label}
+                      </button>
+                    </div>
+
+                    {ec?.logs && ec.logs.length > 0 && (
+                      <pre className="text-[10px] text-emerald-400/80 max-h-28 overflow-auto font-mono whitespace-pre-wrap bg-black/50 rounded-lg p-2">
+                        {ec.logs.slice(-8).join("\n")}
+                      </pre>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
