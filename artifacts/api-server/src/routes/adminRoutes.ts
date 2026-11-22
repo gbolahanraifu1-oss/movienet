@@ -191,184 +191,97 @@ async function deleteAnnouncement(id: number) {
   await p.query(`DELETE FROM announcements WHERE id=$1`, [id]);
 }
 
-/* ---------- VPS crawler proxy (split by role) ---------- */
+/* ---------- VPS crawler proxy ---------- */
 /**
- * movie  → MOVIE_API_BASE / VPS_BASE (main)
- * tv     → SERIES_API_BASE (Spaceify series)
- * anime  → ANIME_API_BASE
+ * movie  → MOVIE_API_BASE / VPS_BASE (default main scraper)
+ * tv     → SERIES_API_BASE if set, else same as movie
+ * anime  → ANIME_API_BASE if set, else same as movie
+ *
+ * Default main URL preserved so existing deploys keep working.
  */
+const DEFAULT_SCRAPER = "https://movienetapi.hidenplay.net";
+
 function envBases() {
   const movie = (
     process.env.MOVIE_API_BASE ||
     process.env.VPS_BASE ||
     process.env.VITE_MOVIE_API_BASE ||
-    ""
+    process.env.SCRAPER_URL ||
+    DEFAULT_SCRAPER
   ).replace(/\/$/, "");
-  const series = (
+
+  const seriesOnly = (
     process.env.SERIES_API_BASE ||
     process.env.SERIES_VPS_BASE ||
     process.env.VITE_SERIES_API_BASE ||
     ""
   ).replace(/\/$/, "");
-  const anime = (
+
+  const animeOnly = (
     process.env.ANIME_API_BASE ||
     process.env.ANIME_VPS_BASE ||
     process.env.VITE_ANIME_API_BASE ||
     ""
   ).replace(/\/$/, "");
-  return { movie, series, anime };
+
+  return {
+    movie,
+    series: seriesOnly || movie,
+    anime: animeOnly || movie,
+    seriesDedicated: !!seriesOnly,
+    animeDedicated: !!animeOnly,
+  };
 }
 
-/** Resolve base URL. soft=true → return null if missing (status). soft=false → throw (start). */
-function vpsBaseFor(type?: string, soft = false): string {
+function vpsBaseFor(type?: string): string {
   const t = String(type || "movie").toLowerCase();
-  const { movie, series, anime } = envBases();
-  if (t === "tv" || t === "series") {
-    if (series) return series;
-    if (soft) return "";
-    throw new Error(
-      "SERIES_API_BASE not set on api-server. Add SERIES_API_BASE=https://movienet.spcfy.eu in Vercel env for @workspace/api-server (not only the web app)."
-    );
-  }
-  if (t === "anime") {
-    if (anime) return anime;
-    if (soft) return "";
-    throw new Error(
-      "ANIME_API_BASE not set on api-server. Add ANIME_API_BASE=https://movienetanime.spcfy.eu in Vercel env for api-server."
-    );
-  }
-  // movie
-  if (movie) return movie;
-  if (soft) return "";
-  throw new Error(
-    "MOVIE_API_BASE / VPS_BASE not set on api-server. Set MOVIE_API_BASE to your main movie scraper URL."
-  );
-}
-
-function vpsBase() {
-  return vpsBaseFor("movie", true) || "";
+  const b = envBases();
+  if (t === "tv" || t === "series") return b.series;
+  if (t === "anime") return b.anime;
+  return b.movie;
 }
 
 function vpsSecret() {
-  return process.env.API_SECRET || process.env.VPS_SECRET || process.env.MOVIE_API_SECRET || "";
+  return (
+    process.env.API_SECRET ||
+    process.env.VPS_SECRET ||
+    process.env.MOVIE_API_SECRET ||
+    ""
+  );
 }
 
-async function vpsFetch(pathAndQuery: string, type?: string, soft = false) {
-  const fetchFn = (globalThis as any).fetch as (input: string, init?: any) => Promise<any>;
-  const base = vpsBaseFor(type, soft);
-  if (!base) {
-    return { ok: false, status: 0, data: { error: "not_configured" }, base: "" };
-  }
+async function vpsFetch(pathAndQuery: string, type?: string) {
+  const fetchFn = (globalThis as any).fetch as (
+    input: string,
+    init?: any
+  ) => Promise<any>;
+  const base = vpsBaseFor(type);
   const url = `${base}${pathAndQuery}`;
-  const r = await fetchFn(url, { headers: { Accept: "application/json" } });
-  const text = await r.text();
-  let data: any = null;
   try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = { raw: text };
+    const r = await fetchFn(url, {
+      headers: { Accept: "application/json" },
+      // scraper may be slow to accept crawl start
+    });
+    const text = await r.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { raw: text?.slice?.(0, 300) || text };
+    }
+    return { ok: r.ok, status: r.status, data, base, url };
+  } catch (e: any) {
+    return {
+      ok: false,
+      status: 0,
+      data: { error: e?.message || "fetch failed" },
+      base,
+      url,
+    };
   }
-  return { ok: r.ok, status: r.status, data, base };
 }
 
-/* ---------- Routes ---------- */
-router.get("/admin/me", (req: any, res: any) => {
-  const auth = getAuth(req);
-  const userId = auth?.userId || null;
-  res.json({ userId, isAdmin: !!(userId && adminIds().has(userId)) });
-});
 
-router.get("/admin/users", requireAdmin, async (req: any, res: any) => {
-  try {
-    const limit = Math.min(100, Number(req.query.limit) || 50);
-    const offset = Number(req.query.offset) || 0;
-    const data = await clerkFetch(`/users?limit=${limit}&offset=${offset}`);
-    const list = Array.isArray(data) ? data : data?.data || [];
-    res.json({
-      users: list.map((u: any) => ({
-        id: u.id,
-        email: u.email_addresses?.[0]?.email_address || null,
-        firstName: u.first_name,
-        lastName: u.last_name,
-        imageUrl: u.image_url,
-        createdAt: u.created_at,
-        lastSignInAt: u.last_sign_in_at,
-        banned: !!u.banned,
-      })),
-    });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message || "Failed to list users" });
-  }
-});
-
-router.post("/admin/users/:id/ban", requireAdmin, async (req: any, res: any) => {
-  try {
-    const ban = req.body?.ban !== false;
-    await clerkFetch(`/users/${req.params.id}/ban`, {
-      method: ban ? "POST" : "DELETE",
-    });
-    res.json({ ok: true, banned: ban });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-router.get("/admin/announcements", requireAdmin, async (_req: any, res: any) => {
-  try {
-    const rows = await listAnnouncements(true);
-    res.json({ announcements: rows });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-router.get("/announcements", async (_req: any, res: any) => {
-  try {
-    const rows = await listAnnouncements(false);
-    res.json({ announcements: rows });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-router.post("/admin/announcements", requireAdmin, async (req: any, res: any) => {
-  try {
-    const title = String(req.body?.title || "").trim();
-    const body = String(req.body?.body || "").trim();
-    const level = String(req.body?.level || "info");
-    const placement = String(req.body?.placement || "center") === "top" ? "top" : "center";
-    if (!title || !body) {
-      res.status(400).json({ error: "title and body required" });
-      return;
-    }
-    const row = await createAnnouncement(title, body, level, req.userId, placement);
-    res.json({ announcement: row });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-router.patch("/admin/announcements/:id", requireAdmin, async (req: any, res: any) => {
-  try {
-    const id = Number(req.params.id);
-    const active = !!req.body?.active;
-    const row = await setAnnouncementActive(id, active);
-    res.json({ announcement: row });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-router.delete("/admin/announcements/:id", requireAdmin, async (req: any, res: any) => {
-  try {
-    await deleteAnnouncement(Number(req.params.id));
-    res.json({ ok: true });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-/** Crawler: start by category */
 router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => {
   try {
     let type = String(req.body?.type || "movie").toLowerCase();
@@ -380,35 +293,57 @@ router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => 
     if (!Number.isFinite(startPage) || startPage < 1) startPage = 1;
     const secret = vpsSecret();
     if (!secret) {
-      res.status(500).json({ error: "API_SECRET / VPS_SECRET not configured on api-server" });
+      res.status(500).json({
+        error: "API_SECRET / VPS_SECRET not configured on api-server",
+      });
       return;
     }
 
     const types: string[] = all ? ["movie", "tv", "anime"] : [type];
     const results: any[] = [];
+
     for (const t0 of types) {
-      try {
-        const q =
-          `/admin/crawl?secret=${encodeURIComponent(secret)}` +
-          `&type=${encodeURIComponent(t0)}` +
-          `&pages=${encodeURIComponent(String(pages))}` +
-          `&startPage=${encodeURIComponent(String(startPage))}`;
-        const r = await vpsFetch(q, t0);
-        results.push({
-          type: t0,
-          routedTo: r.base,
-          ok: r.ok,
-          status: r.status,
-          data: r.data,
-        });
-      } catch (e: any) {
-        results.push({ type: t0, ok: false, error: e.message });
-      }
+      const q =
+        `/admin/crawl?secret=${encodeURIComponent(secret)}` +
+        `&type=${encodeURIComponent(t0)}` +
+        `&pages=${encodeURIComponent(String(pages))}` +
+        `&startPage=${encodeURIComponent(String(startPage))}`;
+      const r = await vpsFetch(q, t0);
+      results.push({
+        type: t0,
+        routedTo: r.base,
+        ok: r.ok,
+        status: r.status,
+        data: r.data,
+        error: r.ok ? null : r.data?.error || r.data?.message || `HTTP ${r.status}`,
+      });
     }
+
+    // Single-type start: return VPS payload shape (compat with old admin)
+    if (!all && results.length === 1) {
+      const one = results[0];
+      if (one.ok) {
+        res.json({
+          success: true,
+          ...(one.data && typeof one.data === "object" ? one.data : {}),
+          routedTo: one.routedTo,
+          type: one.type,
+        });
+      } else {
+        res.status(one.status || 502).json({
+          success: false,
+          error: one.error || "VPS error",
+          routedTo: one.routedTo,
+          data: one.data,
+        });
+      }
+      return;
+    }
+
     const anyOk = results.some((x) => x.ok);
     res.status(anyOk ? 200 : 502).json({
       success: anyOk,
-      message: all ? "Started on all configured endpoints" : `Started ${type}`,
+      message: "Started on available endpoints",
       results,
     });
   } catch (e: any) {
@@ -422,19 +357,20 @@ router.post("/admin/crawler/stop", requireAdmin, async (req: any, res: any) => {
     if (type === "series") type = "tv";
     const secret = vpsSecret();
     const q = `/admin/crawl-stop?secret=${encodeURIComponent(secret)}`;
-    const uniq =
+    const types =
       !type || type === "all" || type === "*"
         ? ["movie", "tv", "anime"]
         : [type];
+
+    // Dedupe by actual base URL so we don't triple-stop the same host
+    const seen = new Set<string>();
     const results: any[] = [];
-    for (const t0 of uniq) {
-      try {
-        vpsBaseFor(t0);
-        const r = await vpsFetch(q, t0);
-        results.push({ type: t0, routedTo: r.base, ok: r.ok, data: r.data });
-      } catch (e: any) {
-        results.push({ type: t0, ok: false, error: e.message });
-      }
+    for (const t0 of types) {
+      const base = vpsBaseFor(t0);
+      if (seen.has(base)) continue;
+      seen.add(base);
+      const r = await vpsFetch(q, t0);
+      results.push({ type: t0, routedTo: base, ok: r.ok, data: r.data });
     }
     res.json({ success: true, results });
   } catch (e: any) {
@@ -442,78 +378,78 @@ router.post("/admin/crawler/stop", requireAdmin, async (req: any, res: any) => {
   }
 });
 
-/** Aggregate status from movie + series + anime boxes */
+/** Status from all boxes; merge cache counts */
 router.get("/admin/crawler/status", requireAdmin, async (_req: any, res: any) => {
   try {
     const secret = vpsSecret();
     const bases = envBases();
-    const q = `/admin/crawl-status?secret=${encodeURIComponent(secret || "")}`;
+    const q = `/admin/crawl-status?secret=${encodeURIComponent(secret)}`;
     const types = ["movie", "tv", "anime"] as const;
     const endpoints: Record<string, any> = {};
     const totalsByType: Record<string, number> = {};
     let totalEntries = 0;
     let anyRunning = false;
 
-    await Promise.all(
-      types.map(async (t0) => {
-        const configuredBase =
-          t0 === "movie" ? bases.movie : t0 === "tv" ? bases.series : bases.anime;
-        if (!configuredBase) {
-          endpoints[t0] = {
-            ok: false,
-            configured: false,
-            routedTo: null,
-            running: false,
-            crawler: {},
-            entries: 0,
-            cacheByType: {},
-            error:
-              t0 === "movie"
-                ? "Set MOVIE_API_BASE on api-server"
-                : t0 === "tv"
-                  ? "Set SERIES_API_BASE on api-server"
-                  : "Set ANIME_API_BASE on api-server",
-          };
-          return;
+    // Dedupe fetch by base URL, then map results to types
+    const byBase = new Map<string, any>();
+    const typeToBase: Record<string, string> = {
+      movie: bases.movie,
+      tv: bases.series,
+      anime: bases.anime,
+    };
+
+    for (const base of new Set([bases.movie, bases.series, bases.anime])) {
+      // pick any type that uses this base for the fetch
+      const sampleType =
+        bases.movie === base ? "movie" : bases.series === base ? "tv" : "anime";
+      const r = await vpsFetch(q, sampleType);
+      byBase.set(base, r);
+    }
+
+    for (const t0 of types) {
+      const base = typeToBase[t0];
+      const r = byBase.get(base) || {
+        ok: false,
+        data: {},
+        base,
+      };
+      const d = r.data || {};
+      const c = d.crawler || {};
+      const running = !!(c.running || c.isCrawling);
+      // Only attribute running to the type that matches crawler.type when sharing a host
+      let runningForThis = running;
+      if (running && c.type) {
+        const ct = String(c.type).toLowerCase();
+        if (ct === "tv" || ct === "series") runningForThis = t0 === "tv";
+        else if (ct === "anime") runningForThis = t0 === "anime";
+        else if (ct === "movie") runningForThis = t0 === "movie";
+      }
+      if (runningForThis) anyRunning = true;
+
+      const by = d.cacheByType || c.cacheByType || {};
+      // Only add cache counts once per physical base (on movie pass, or dedicated)
+      const countHere =
+        t0 === "movie" ||
+        (t0 === "tv" && bases.seriesDedicated) ||
+        (t0 === "anime" && bases.animeDedicated);
+      if (countHere) {
+        for (const [k, v] of Object.entries(by)) {
+          totalsByType[k] = (totalsByType[k] || 0) + (Number(v) || 0);
         }
-        try {
-          const r = await vpsFetch(q, t0, true);
-          const d = r.data || {};
-          const c = d.crawler || {};
-          const running = !!(c.running || c.isCrawling);
-          if (running) anyRunning = true;
-          const by = d.cacheByType || c.cacheByType || {};
-          for (const [k, v] of Object.entries(by)) {
-            const n = Number(v) || 0;
-            totalsByType[k] = (totalsByType[k] || 0) + n;
-          }
-          const entries = Number(d.entries ?? c.cacheEntries ?? 0) || 0;
-          totalEntries += entries;
-          endpoints[t0] = {
-            ok: r.ok,
-            configured: true,
-            routedTo: r.base || configuredBase,
-            running,
-            crawler: c,
-            entries,
-            cacheByType: by,
-            sample: d.sample,
-            error: r.ok ? null : d?.error || d?.raw || `HTTP ${r.status}`,
-          };
-        } catch (e: any) {
-          endpoints[t0] = {
-            ok: false,
-            configured: true,
-            routedTo: configuredBase,
-            running: false,
-            crawler: {},
-            entries: 0,
-            cacheByType: {},
-            error: e.message || "fetch failed",
-          };
-        }
-      })
-    );
+        totalEntries += Number(d.entries ?? c.cacheEntries ?? 0) || 0;
+      }
+
+      endpoints[t0] = {
+        ok: r.ok,
+        configured: true,
+        routedTo: base,
+        running: runningForThis,
+        crawler: runningForThis ? c : { ...c, running: false, isCrawling: false },
+        entries: Number(d.entries ?? c.cacheEntries ?? 0) || 0,
+        cacheByType: by,
+        error: r.ok ? null : d?.error || d?.message || `HTTP ${r.status}`,
+      };
+    }
 
     res.json({
       success: true,
@@ -522,17 +458,21 @@ router.get("/admin/crawler/status", requireAdmin, async (_req: any, res: any) =>
       cacheByType: totalsByType,
       endpoints,
       env: {
-        movie: !!bases.movie,
-        series: !!bases.series,
-        anime: !!bases.anime,
+        movie: true,
+        series: true,
+        anime: true,
+        seriesDedicated: bases.seriesDedicated,
+        animeDedicated: bases.animeDedicated,
         hasSecret: !!secret,
+        movieUrl: bases.movie,
+        seriesUrl: bases.series,
+        animeUrl: bases.anime,
       },
       crawler:
-        endpoints.tv?.running
-          ? endpoints.tv.crawler
-          : endpoints.anime?.running
-            ? endpoints.anime.crawler
-            : endpoints.movie?.crawler || {},
+        (endpoints.tv?.running && endpoints.tv.crawler) ||
+        (endpoints.anime?.running && endpoints.anime.crawler) ||
+        endpoints.movie?.crawler ||
+        {},
       entries: totalEntries,
       routedTo: "all",
     });
