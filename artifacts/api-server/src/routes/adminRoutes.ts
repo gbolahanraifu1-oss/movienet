@@ -406,8 +406,14 @@ router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => 
           type: one.type,
         });
       } else {
+        const errMsg =
+          one.data?.message ||
+          one.data?.error ||
+          one.error ||
+          "VPS error";
         res.status(one.status || 502).json({
-          error: one.error || one.data?.error || "VPS error",
+          error: errMsg,
+          message: errMsg,
           routedTo: one.routedTo,
           data: one.data,
         });
