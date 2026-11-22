@@ -191,22 +191,60 @@ async function deleteAnnouncement(id: number) {
   await p.query(`DELETE FROM announcements WHERE id=$1`, [id]);
 }
 
-/* ---------- VPS crawler proxy ---------- */
-function vpsBase() {
-  return (
+/* ---------- VPS crawler proxy (split by role) ---------- */
+/**
+ * movie  → MOVIE_API_BASE / VPS_BASE (main)
+ * tv     → SERIES_API_BASE (Spaceify series)
+ * anime  → ANIME_API_BASE
+ */
+function vpsBaseFor(type?: string) {
+  const t = String(type || "movie").toLowerCase();
+  const movie =
     process.env.MOVIE_API_BASE ||
     process.env.VPS_BASE ||
     process.env.VITE_MOVIE_API_BASE ||
-    "https://movienetapi.hidenplay.net"
-  ).replace(/\/$/, "");
+    "https://movienetapi.hidenplay.net";
+  const series =
+    process.env.SERIES_API_BASE ||
+    process.env.SERIES_VPS_BASE ||
+    process.env.VITE_SERIES_API_BASE ||
+    "";
+  const anime =
+    process.env.ANIME_API_BASE ||
+    process.env.ANIME_VPS_BASE ||
+    process.env.VITE_ANIME_API_BASE ||
+    "";
+
+  let base = movie;
+  if (t === "tv" || t === "series") {
+    if (!series) {
+      throw new Error(
+        "SERIES_API_BASE not set — series crawler runs on Spaceify, not main. Set SERIES_API_BASE=https://movienet.spcfy.eu"
+      );
+    }
+    base = series;
+  } else if (t === "anime") {
+    if (!anime) {
+      throw new Error(
+        "ANIME_API_BASE not set — anime crawler is on a separate VPS. Set ANIME_API_BASE or leave anime off main."
+      );
+    }
+    base = anime;
+  }
+  return String(base).replace(/\/$/, "");
 }
+
+function vpsBase() {
+  return vpsBaseFor("movie");
+}
+
 function vpsSecret() {
   return process.env.API_SECRET || process.env.VPS_SECRET || process.env.MOVIE_API_SECRET || "";
 }
 
-async function vpsFetch(pathAndQuery: string) {
+async function vpsFetch(pathAndQuery: string, type?: string) {
   const fetchFn = (globalThis as any).fetch as (input: string, init?: any) => Promise<any>;
-  const url = `${vpsBase()}${pathAndQuery}`;
+  const url = `${vpsBaseFor(type)}${pathAndQuery}`;
   const r = await fetchFn(url, { headers: { Accept: "application/json" } });
   const text = await r.text();
   let data: any = null;
@@ -215,7 +253,7 @@ async function vpsFetch(pathAndQuery: string) {
   } catch {
     data = { raw: text };
   }
-  return { ok: r.ok, status: r.status, data };
+  return { ok: r.ok, status: r.status, data, base: vpsBaseFor(type) };
 }
 
 /* ---------- Routes ---------- */
@@ -318,7 +356,9 @@ router.delete("/admin/announcements/:id", requireAdmin, async (req: any, res: an
 /** Crawler: start by category */
 router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => {
   try {
-    const type = String(req.body?.type || "movie").toLowerCase(); // movie | tv | anime
+    let type = String(req.body?.type || "movie").toLowerCase(); // movie | tv | anime
+    if (type === "series") type = "tv";
+    // Main must not host series/anime crawl when split servers are configured
     let pages = Number(req.body?.pages);
     if (!Number.isFinite(pages) || pages < 0) pages = 3;
     let startPage = Number(req.body?.startPage ?? req.body?.start ?? 1);
@@ -333,32 +373,63 @@ router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => 
       `&type=${encodeURIComponent(type)}` +
       `&pages=${encodeURIComponent(String(pages))}` +
       `&startPage=${encodeURIComponent(String(startPage))}`;
-    const { ok, status, data } = await vpsFetch(q);
-    res.status(ok ? 200 : status || 502).json(data || { error: "VPS error" });
+    const { ok, status, data, base } = await vpsFetch(q, type);
+    res.status(ok ? 200 : status || 502).json({
+      ...(data || { error: "VPS error" }),
+      routedTo: base,
+      type,
+    });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-router.post("/admin/crawler/stop", requireAdmin, async (_req: any, res: any) => {
+router.post("/admin/crawler/stop", requireAdmin, async (req: any, res: any) => {
   try {
+    let type = String(req.body?.type || req.query?.type || "").toLowerCase();
+    if (type === "series") type = "tv";
     const secret = vpsSecret();
-    const { ok, status, data } = await vpsFetch(
-      `/admin/crawl-stop?secret=${encodeURIComponent(secret)}`
-    );
-    res.status(ok ? 200 : status || 502).json(data || { error: "VPS error" });
+    const q = `/admin/crawl-stop?secret=${encodeURIComponent(secret)}`;
+    // If type given → that box only; else stop movie + series + anime if configured
+    const targets: string[] = type
+      ? [type]
+      : ["movie", "tv", "anime"].filter((t) => {
+          try {
+            vpsBaseFor(t);
+            return true;
+          } catch {
+            return t === "movie";
+          }
+        });
+    const results: any[] = [];
+    for (const t of targets) {
+      try {
+        const r = await vpsFetch(q, t);
+        results.push({ type: t, routedTo: r.base, ok: r.ok, data: r.data });
+      } catch (e: any) {
+        results.push({ type: t, ok: false, error: e.message });
+      }
+    }
+    res.json({ success: true, results });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-router.get("/admin/crawler/status", requireAdmin, async (_req: any, res: any) => {
+router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => {
   try {
+    let type = String(req.query?.type || "movie").toLowerCase();
+    if (type === "series") type = "tv";
     const secret = vpsSecret();
-    const { ok, status, data } = await vpsFetch(
-      `/admin/crawl-status?secret=${encodeURIComponent(secret)}`
+    const { ok, status, data, base } = await vpsFetch(
+      `/admin/crawl-status?secret=${encodeURIComponent(secret)}`,
+      type
     );
-    res.status(ok ? 200 : status || 502).json(data || { error: "VPS error" });
+    res.status(ok ? 200 : status || 502).json({
+      ...(data || { error: "VPS error" }),
+      routedTo: base,
+      type,
+    });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
