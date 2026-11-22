@@ -413,6 +413,16 @@ export function Admin() {
 
             {/* Combined totals */}
             <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4">
+            {crawl && (crawl as any).env && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 space-y-1">
+                <p className="font-semibold">API env (api-server, not web)</p>
+                <p>MOVIE_API_BASE: {(crawl as any).env.movie ? "✓" : "✗ missing"}</p>
+                <p>SERIES_API_BASE: {(crawl as any).env.series ? "✓" : "✗ missing"}</p>
+                <p>ANIME_API_BASE: {(crawl as any).env.anime ? "✓" : "✗ missing"}</p>
+                <p>API_SECRET: {(crawl as any).env.hasSecret ? "✓" : "✗ missing"}</p>
+              </div>
+            )}
+
               <p className="text-sm font-semibold mb-3">Combined cache (all servers)</p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div className="rounded-xl bg-zinc-950 border border-white/5 px-3 py-2.5">
@@ -452,8 +462,8 @@ export function Admin() {
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <p className="font-semibold text-sm">{label}</p>
-                        <p className="text-[10px] font-mono text-zinc-500 truncate max-w-[220px]">
-                          {ep?.routedTo || ep?.error || "not configured"}
+                        <p className="text-[10px] font-mono text-zinc-500 truncate max-w-[240px]">
+                          {ep?.routedTo || ep?.error || "waiting for status…"}
                         </p>
                       </div>
                       <span
