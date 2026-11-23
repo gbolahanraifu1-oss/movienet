@@ -150,7 +150,7 @@ export function Admin() {
     }
   }, [api]);
 
-  const loadCrawl = useCallback(async () => {
+    const loadCrawl = useCallback(async () => {
     try {
       const d = await api("/api/admin/crawler/status");
       setCrawl(d);
@@ -167,7 +167,9 @@ export function Admin() {
         return next;
       });
     } catch (e: any) {
-      setErr(e.message);
+      // Keep last good status on 504 so cards don't flash NO URL
+      const msg = String(e?.message || e);
+      if (!/504|timeout/i.test(msg)) setErr(msg);
     }
   }, [api]);
 
@@ -477,14 +479,23 @@ export function Admin() {
                 const ep = crawl?.endpoints?.[key];
                 const ec = ep?.crawler;
                 const run = !!(ep?.running || ec?.running || ec?.isCrawling);
-                const configured = !!(ep?.routedTo && !String(ep?.error || "").match(/not set|not configured/i));
-                // red = no url, yellow = idle configured, green = running
+                const hasUrl = !!(ep?.routedTo);
+                const unreachable = !!(ep?.error && hasUrl);
+                // red = no url at all, yellow = has url idle (or slow), green = running, orange-ish = error but has url
                 const badge = run
                   ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-                  : configured
-                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                    : "bg-red-500/20 text-red-400 border-red-500/40";
-                const badgeLabel = run ? "RUNNING" : configured ? "READY" : "NO URL";
+                  : !hasUrl
+                    ? "bg-red-500/20 text-red-400 border-red-500/40"
+                    : unreachable
+                      ? "bg-orange-500/20 text-orange-300 border-orange-500/40"
+                      : "bg-amber-500/20 text-amber-300 border-amber-500/40";
+                const badgeLabel = run
+                  ? "RUNNING"
+                  : !hasUrl
+                    ? "NO URL"
+                    : unreachable
+                      ? "DOWN"
+                      : "READY";
                 const cardBorder = run
                   ? "border-emerald-500/40"
                   : configured
