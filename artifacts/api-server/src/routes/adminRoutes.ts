@@ -242,18 +242,50 @@ function vpsSecret() {
   return process.env.API_SECRET || process.env.VPS_SECRET || process.env.MOVIE_API_SECRET || "";
 }
 
-async function vpsFetch(pathAndQuery: string, type?: string) {
-  const fetchFn = (globalThis as any).fetch as (input: string, init?: any) => Promise<any>;
-  const url = `${vpsBaseFor(type)}${pathAndQuery}`;
-  const r = await fetchFn(url, { headers: { Accept: "application/json" } });
-  const text = await r.text();
-  let data: any = null;
+async function vpsFetch(pathAndQuery: string, type?: string, timeoutMs = 8000) {
+  const fetchFn = (globalThis as any).fetch as (
+    input: string,
+    init?: any
+  ) => Promise<any>;
+  const base = vpsBaseFor(type);
+  const url = `${base}${pathAndQuery}`;
+  const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ac
+    ? setTimeout(() => {
+        try {
+          ac.abort();
+        } catch {}
+      }, timeoutMs)
+    : null;
   try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = { raw: text };
+    const r = await fetchFn(url, {
+      headers: { Accept: "application/json" },
+      signal: ac?.signal,
+    });
+    const text = await r.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { raw: String(text).slice(0, 400) };
+    }
+    return { ok: r.ok, status: r.status, data, base, url };
+  } catch (e: any) {
+    const aborted = e?.name === "AbortError" || /aborted/i.test(String(e?.message || e));
+    return {
+      ok: false,
+      status: aborted ? 504 : 0,
+      data: {
+        error: aborted
+          ? `timeout after ${timeoutMs}ms`
+          : e?.message || "fetch failed",
+      },
+      base,
+      url,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  return { ok: r.ok, status: r.status, data, base: vpsBaseFor(type) };
 }
 
 /* ---------- Routes ---------- */
@@ -459,62 +491,63 @@ router.post("/admin/crawler/stop", requireAdmin, async (req: any, res: any) => {
   }
 });
 
-router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => {
+router.get("/admin/crawler/status", requireAdmin, async (_req: any, res: any) => {
   try {
     const secret = vpsSecret();
     const q = `/admin/crawl-status?secret=${encodeURIComponent(secret)}`;
-    // Optional ?type= for single (compat). Default = all three.
-    const only = String(req.query?.type || "all").toLowerCase();
-    const types =
-      only === "all" || only === "*" || !only
-        ? (["movie", "tv", "anime"] as const)
-        : ([only === "series" ? "tv" : only] as const);
-
+    const types = ["movie", "tv", "anime"] as const;
     const endpoints: Record<string, any> = {};
     const totalsByType: Record<string, number> = {};
     let totalEntries = 0;
     let anyRunning = false;
     const countedBases = new Set<string>();
 
-    for (const t0 of types) {
-      try {
-        const r = await vpsFetch(q, t0);
-        const d = r.data || {};
-        const c = d.crawler || {};
-        const running = !!(c.running || c.isCrawling);
-        if (running) anyRunning = true;
-        const by = d.cacheByType || c.cacheByType || {};
-        // Count each physical host once
-        if (r.base && !countedBases.has(r.base)) {
-          countedBases.add(r.base);
-          for (const [k, v] of Object.entries(by)) {
-            totalsByType[k] = (totalsByType[k] || 0) + (Number(v) || 0);
+    // Parallel + 6s each so Vercel never 504s the whole status call
+    await Promise.all(
+      types.map(async (t0) => {
+        try {
+          const r = await vpsFetch(q, t0, 6000);
+          const d = r.data || {};
+          const c = d.crawler || {};
+          const running = !!(c.running || c.isCrawling);
+          if (running) anyRunning = true;
+          const by = d.cacheByType || c.cacheByType || {};
+          if (r.base && !countedBases.has(r.base)) {
+            countedBases.add(r.base);
+            for (const [k, v] of Object.entries(by)) {
+              totalsByType[k] = (totalsByType[k] || 0) + (Number(v) || 0);
+            }
+            totalEntries += Number(d.entries ?? c.cacheEntries ?? 0) || 0;
           }
-          totalEntries += Number(d.entries ?? c.cacheEntries ?? 0) || 0;
+          endpoints[t0] = {
+            ok: r.ok,
+            routedTo: r.base || null,
+            running,
+            crawler: c,
+            entries: Number(d.entries ?? c.cacheEntries ?? 0) || 0,
+            cacheByType: by,
+            error: r.ok ? null : d?.error || d?.message || `HTTP ${r.status}`,
+          };
+        } catch (e: any) {
+          let base: string | null = null;
+          try {
+            base = vpsBaseFor(t0);
+          } catch {
+            base = null;
+          }
+          endpoints[t0] = {
+            ok: false,
+            routedTo: base,
+            running: false,
+            crawler: {},
+            entries: 0,
+            cacheByType: {},
+            error: e.message,
+          };
         }
-        endpoints[t0] = {
-          ok: r.ok,
-          routedTo: r.base,
-          running,
-          crawler: c,
-          entries: Number(d.entries ?? c.cacheEntries ?? 0) || 0,
-          cacheByType: by,
-          error: r.ok ? null : d?.error || `HTTP ${r.status}`,
-        };
-      } catch (e: any) {
-        endpoints[t0] = {
-          ok: false,
-          routedTo: null,
-          running: false,
-          crawler: {},
-          entries: 0,
-          cacheByType: {},
-          error: e.message,
-        };
-      }
-    }
+      })
+    );
 
-    // Compat: top-level crawler = first running or movie
     const primary =
       endpoints.tv?.running
         ? endpoints.tv
