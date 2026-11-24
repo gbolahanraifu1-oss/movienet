@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/react";
+import { AdminSupport } from "../components/AdminSupport";
 import {
   Megaphone,
   Users,
@@ -720,12 +721,9 @@ export function Admin() {
           )}
 
           {tab === "support" && (
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-6 text-sm text-zinc-400">
-              Support chat panel — use Contact page tickets. Admin reply UI loads from{" "}
-              <code className="text-zinc-300">AdminSupport</code> when that file is
-              present on the build. If you need it here, keep{" "}
-              <code className="text-zinc-300">components/AdminSupport.tsx</code>{" "}
-              deployed.
+            <div className="space-y-3">
+              <p className="text-sm text-zinc-400">Support tickets — reply and lock when done.</p>
+              <AdminSupport />
             </div>
           )}
         </div>
