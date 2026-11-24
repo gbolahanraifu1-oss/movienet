@@ -1,4 +1,3 @@
-
 /**
  * Proxy to scraper VPS — split by source:
  *   movie  → MOVIE_API_BASE / SCRAPER_API_URL / NKIRI_API_URL
@@ -215,6 +214,13 @@ export function registerMedia(app: any): void {
 
       const payload = normalizePayload(data, q);
       (payload as any).routedTo = base;
+      if (payload.download && typeof payload.download === "string") {
+        const fn = String(payload.title || q || "video")
+          .replace(/[^\w.\-]+/g, "_")
+          .slice(0, 80);
+        (payload as any).proxyDownload =
+          `/api/proxy-download?url=${encodeURIComponent(payload.download)}&filename=${encodeURIComponent(fn + ".mp4")}`;
+      }
       res.json(payload);
     } catch (e: any) {
       res.status(502).json({
