@@ -1,28 +1,83 @@
+
 /**
- * Proxy to VPS scraper — matches clusters: movie | anime | series | sports
- * Env: NKIRI_API_URL / SCRAPER_API_URL = https://movienetapi.hidenplay.net
- *      STREAM_API_SECRET / SCRAPER_API_SECRET
+ * Proxy to scraper VPS — split by source:
+ *   movie  → MOVIE_API_BASE / SCRAPER_API_URL / NKIRI_API_URL
+ *   series → SERIES_API_BASE (fallback: movie base)
+ *   anime  → ANIME_API_BASE  (fallback: movie base)
+ *   sports → movie base
+ *
+ * Do NOT force http→https (Spaceify HTTP :port must stay http).
  */
 const DEFAULT_API = "https://movienetapi.hidenplay.net";
 
-function normalizeApiBase(raw: string): string {
-  let u = String(raw || DEFAULT_API).trim().replace(/\/$/, "");
-  u = u.replace(/^http:\/\//i, "https://");
-  if (!/^https:\/\//i.test(u)) u = "https://" + u.replace(/^\/+/, "");
-  u = u
-    .replace(/https:\/\/pat\.hidencloud\.com:?\d*/gi, DEFAULT_API)
-    .replace(/https:\/\/[^/]*hidencloud\.com:?\d*/gi, DEFAULT_API);
-  return u.replace(/\/$/, "") || DEFAULT_API;
+function stripSlash(u: string): string {
+  return String(u || "").trim().replace(/\/$/, "");
 }
 
-const SCRAPER = normalizeApiBase(
-  process.env.SCRAPER_API_URL || process.env.NKIRI_API_URL || DEFAULT_API
-);
+function envBase(...keys: string[]): string {
+  for (const k of keys) {
+    const v = process.env[k];
+    if (v && String(v).trim()) return stripSlash(v);
+  }
+  return "";
+}
+
+/** Preserve scheme; only add https if scheme missing */
+function normalizeApiBase(raw: string, fallback = DEFAULT_API): string {
+  let u = stripSlash(raw);
+  if (!u) return stripSlash(fallback) || DEFAULT_API;
+  // rewrite legacy hidencloud → default movie host
+  u = u
+    .replace(/https?:\/\/pat\.hidencloud\.com:?\d*/gi, DEFAULT_API)
+    .replace(/https?:\/\/[^/]*hidencloud\.com:?\d*/gi, DEFAULT_API);
+  if (!/^https?:\/\//i.test(u)) {
+    u = "https://" + u.replace(/^\/+/, "");
+  }
+  return stripSlash(u) || DEFAULT_API;
+}
+
+function movieBase(): string {
+  return normalizeApiBase(
+    envBase(
+      "MOVIE_API_BASE",
+      "SCRAPER_API_URL",
+      "NKIRI_API_URL",
+      "VPS_BASE",
+      "VITE_MOVIE_API_BASE"
+    ) || DEFAULT_API
+  );
+}
+
+function seriesBase(): string {
+  const s = envBase(
+    "SERIES_API_BASE",
+    "SERIES_VPS_BASE",
+    "VITE_SERIES_API_BASE"
+  );
+  return s ? normalizeApiBase(s, movieBase()) : movieBase();
+}
+
+function animeBase(): string {
+  const s = envBase(
+    "ANIME_API_BASE",
+    "ANIME_VPS_BASE",
+    "VITE_ANIME_API_BASE"
+  );
+  return s ? normalizeApiBase(s, movieBase()) : movieBase();
+}
+
+function scraperFor(source: string): string {
+  if (source === "series") return seriesBase();
+  if (source === "anime") return animeBase();
+  return movieBase();
+}
 
 const SECRET =
   process.env.SCRAPER_API_SECRET ||
   process.env.NKIRI_API_SECRET ||
   process.env.STREAM_API_SECRET ||
+  process.env.API_SECRET ||
+  process.env.VPS_SECRET ||
   "";
 
 type FetchRes = {
@@ -31,7 +86,6 @@ type FetchRes = {
   json: () => Promise<any>;
 };
 
-/** Map any frontend label → VPS cluster name */
 function normalizeSource(raw: string | null | undefined): string {
   const s = String(raw || "movie").toLowerCase().trim();
   if (s === "anime" || s === "animepahe") return "anime";
@@ -77,13 +131,16 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
     title: data?.title || fallbackTitle,
     source: data?.source || null,
     type: data?.type || null,
-    mode: data?.mode || (stream?.mode === "hls" ? "hls" : "direct"),
+    mode: data?.mode || null,
     download,
-    downloadInfo: data?.downloadInfo || (download ? { mode: "direct", url: download } : null),
+    downloadInfo: data?.downloadInfo || (download ? { url: download } : null),
     stream,
-    image: data?.image || null,
-    season: data?.season,
+    sources: data?.sources || (download ? [{ url: download }] : []),
+    referer: data?.referer || stream?.referer || null,
     episode: data?.episode,
+    season: data?.season,
+    cached: data?.cached,
+    message: data?.message,
   };
 }
 
@@ -96,6 +153,7 @@ export function registerMedia(app: any): void {
     const episode = String(req.query?.episode || req.query?.ep || "1");
     const season = String(req.query?.season || "1");
     const tmdb = String(req.query?.tmdb || req.query?.id || "").trim();
+    const base = scraperFor(source);
 
     if (!q && !tmdb) {
       res.status(400).json({ success: false, error: "Missing q or tmdb" });
@@ -105,8 +163,6 @@ export function registerMedia(app: any): void {
     try {
       let url: string;
 
-      // Prefer /api/download — same path as local cache keys (source:query:ep:s)
-      // TMDB routes only when we have id and no title (rare)
       if (q) {
         const params = new URLSearchParams();
         params.set("q", q);
@@ -117,15 +173,16 @@ export function registerMedia(app: any): void {
         }
         const mode = String(req.query?.mode || "").trim();
         if (mode) params.set("mode", mode);
-        url = `${SCRAPER}/api/download?${params.toString()}`;
+        if (SECRET) params.set("secret", SECRET);
+        url = `${base}/api/download?${params.toString()}`;
       } else if (tmdb && source !== "sports") {
         if (source === "anime" || source === "series") {
           const qs = new URLSearchParams();
           if (SECRET) qs.set("secret", SECRET);
           qs.set("source", source);
-          url = `${SCRAPER}/tv/${encodeURIComponent(tmdb)}/${encodeURIComponent(season)}/${encodeURIComponent(episode)}?${qs.toString()}`;
+          url = `${base}/tv/${encodeURIComponent(tmdb)}/${encodeURIComponent(season)}/${encodeURIComponent(episode)}?${qs.toString()}`;
         } else {
-          url = `${SCRAPER}/movie/${encodeURIComponent(tmdb)}`;
+          url = `${base}/movie/${encodeURIComponent(tmdb)}`;
           if (SECRET) url += `?secret=${encodeURIComponent(SECRET)}`;
         }
       } else {
@@ -133,15 +190,16 @@ export function registerMedia(app: any): void {
         return;
       }
 
-      const r = (await fetch(url, {
+      const r: any = await fetch(url, {
         signal: AbortSignal.timeout(55000),
-      })) as unknown as FetchRes;
-      const data = await r.json().catch(() => ({}));
+      });
+      const data: any = await r.json().catch(() => ({}));
 
       if (!r.ok && !data?.success && !data?.ok) {
         res.status(r.status || 404).json({
           success: false,
           error: data?.error || "Unavailable",
+          routedTo: base,
         });
         return;
       }
@@ -150,38 +208,44 @@ export function registerMedia(app: any): void {
         res.status(404).json({
           success: false,
           error: data?.error || "Not found",
+          routedTo: base,
         });
         return;
       }
 
-      res.json(normalizePayload(data, q));
+      const payload = normalizePayload(data, q);
+      (payload as any).routedTo = base;
+      res.json(payload);
     } catch (e: any) {
       res.status(502).json({
         success: false,
         error: e?.message || "Unavailable",
+        routedTo: base,
       });
     }
   });
 
-  /** Direct VPS HLS URL for the player (no Vercel body proxy) */
   app.get("/api/play-hls", (req: any, res: any): void => {
     const raw = String(req.query?.url || "").trim();
     const referer = String(
       req.query?.referer || "https://megaplay.buzz/"
     ).trim();
+    const source = normalizeSource(req.query?.source || "movie");
+    const base = scraperFor(source);
     if (!raw || !/^https?:\/\//i.test(raw)) {
       res.status(400).json({ success: false, error: "Missing or invalid url" });
       return;
     }
     const playUrl =
-      `${SCRAPER}/stream?url=${encodeURIComponent(raw)}` +
+      `${base}/stream?url=${encodeURIComponent(raw)}` +
       (SECRET ? `&secret=${encodeURIComponent(SECRET)}` : "") +
       `&referer=${encodeURIComponent(referer)}`;
-    res.json({ success: true, playUrl: playUrl.replace(/^http:\/\//i, "https://"), referer });
+    res.json({ success: true, playUrl, referer, routedTo: base });
   });
 
   app.get("/api/nkiri", async (req: any, res: any): Promise<void> => {
     const q = String(req.query?.q || "").trim();
+    const base = movieBase();
     if (!q) {
       res.status(400).json({ success: false, error: "Missing q" });
       return;
@@ -190,10 +254,11 @@ export function registerMedia(app: any): void {
       const params = new URLSearchParams();
       params.set("q", q);
       params.set("source", "movie");
-      const r = (await fetch(`${SCRAPER}/api/download?${params.toString()}`, {
+      if (SECRET) params.set("secret", SECRET);
+      const r: any = await fetch(`${base}/api/download?${params.toString()}`, {
         signal: AbortSignal.timeout(55000),
-      })) as unknown as FetchRes;
-      const data = await r.json().catch(() => ({}));
+      });
+      const data: any = await r.json().catch(() => ({}));
       if (data?.success || data?.download) {
         res.json(normalizePayload(data, q));
         return;
@@ -204,4 +269,3 @@ export function registerMedia(app: any): void {
     }
   });
 }
-
