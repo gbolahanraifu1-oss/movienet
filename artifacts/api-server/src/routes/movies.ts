@@ -173,8 +173,10 @@ router.get("/media", async (req: any, res: any): Promise<void> => {
       return;
     }
 
-    const r = await fetch(url, { signal: AbortSignal.timeout(55000) });
-    const data = await r.json().catch(() => ({}));
+    const r = (await fetch(url, {
+      signal: AbortSignal.timeout(55000),
+    })) as globalThis.Response;
+    const data = await r.json().catch(() => ({} as any));
 
     if (!r.ok && !data?.success && !data?.ok) {
       res.status(r.status || 404).json({
@@ -234,10 +236,10 @@ router.get("/nkiri", async (req: any, res: any): Promise<void> => {
     params.set("q", q);
     params.set("source", "movie");
     if (SECRET) params.set("secret", SECRET);
-    const r = await fetch(`${base}/api/download?${params.toString()}`, {
+    const r = (await fetch(`${base}/api/download?${params.toString()}`, {
       signal: AbortSignal.timeout(55000),
-    });
-    const data = await r.json().catch(() => ({}));
+    })) as globalThis.Response;
+    const data = await r.json().catch(() => ({} as any));
     if (data?.success || data?.download) {
       res.json(normalizePayload(data, q));
       return;
