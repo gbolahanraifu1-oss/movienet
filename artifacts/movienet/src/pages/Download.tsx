@@ -28,23 +28,12 @@ function recordGuestDownload(): void {
   }
 }
 
-const VPS_HTTPS = String(
-  import.meta.env.VITE_SCRAPER_URL ||
-    import.meta.env.VITE_VPS_URL ||
-    "https://movienetapi.hidenplay.net"
-).replace(/\/$/, "");
-const VPS_SECRET = String(
-  import.meta.env.VITE_STREAM_API_SECRET ||
-    import.meta.env.VITE_SCRAPER_API_SECRET ||
-    "eYW2lW1n9HGgVGdB6LApVfaosFB9mxHm"
-).trim();
-
+/** Same-origin proxy — never hit hidenplay for series/anime downloads */
 function buildProxyDownloadUrl(directUrl: string, filename: string): string {
   const q = new URLSearchParams();
   q.set("url", directUrl);
   q.set("filename", filename);
-  if (VPS_SECRET) q.set("secret", VPS_SECRET);
-  return `${VPS_HTTPS}/proxy-download?${q.toString()}`;
+  return `/api/proxy-download?${q.toString()}`;
 }
 
 function safeFilename(title: string, season: string, episode: string): string {
@@ -170,7 +159,10 @@ export function DownloadPage() {
       if (data.title) setResolvedTitle(String(data.title));
       const direct = String(downloadUrl);
       const fname = safeFilename(String(data.title || cleanTitle), season, episode || "");
-      const proxied = buildProxyDownloadUrl(direct, fname);
+      // Prefer server-built same-origin proxy; never route through down movie VPS
+      const proxied =
+        (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
+        buildProxyDownloadUrl(direct, fname);
       setFinalUrl(direct);
       setProxyUrl(proxied);
       if (!isSignedIn) recordGuestDownload();
