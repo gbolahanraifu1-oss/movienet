@@ -1,16 +1,58 @@
 /**
- * Media download proxy — Express router (default export for routes/index.ts)
- * Paths are under /api via parent mount:
- *   GET /media  GET /play-hls  GET /nkiri
- *
- * source=series → SERIES_API_BASE
- * source=anime  → ANIME_API_BASE
- * movie         → MOVIE_API_BASE / SCRAPER
+ * Movies list (TMDB) + media download proxy
+ * Mounted under /api via routes/index.ts
  */
 import { Router } from "express";
+import {
+  getMovies,
+  getTrendingMoviesList,
+  getMovieDetail,
+} from "../lib/tmdb.js";
 
 const router = Router();
 const DEFAULT_API = "https://movienetapi.hidenplay.net";
+
+/* ---------- TMDB movie list / detail (must stay) ---------- */
+
+router.get("/movies", async (req: any, res: any): Promise<void> => {
+  try {
+    const { genre, search, page, sort } = req.query as Record<string, string>;
+    const result = await getMovies({
+      genre,
+      search,
+      page: page ? parseInt(page, 10) : 1,
+      sort,
+    });
+    res.json(result);
+  } catch (err) {
+    req.log?.error?.({ err }, "Failed to list movies");
+    res.status(500).json({ error: "Failed to fetch movies" });
+  }
+});
+
+router.get("/movies/trending", async (req: any, res: any): Promise<void> => {
+  try {
+    const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 20;
+    const result = await getTrendingMoviesList(limit);
+    res.json(result);
+  } catch (err) {
+    req.log?.error?.({ err }, "Failed to get trending movies");
+    res.status(500).json({ error: "Failed to fetch trending movies" });
+  }
+});
+
+router.get("/movies/:id", async (req: any, res: any): Promise<void> => {
+  try {
+    const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const result = await getMovieDetail(String(raw));
+    res.json(result);
+  } catch (err) {
+    req.log?.error?.({ err }, "Failed to get movie");
+    res.status(404).json({ error: "Movie not found" });
+  }
+});
+
+/* ---------- Media proxy (series/anime/movie split) ---------- */
 
 function stripSlash(u: string): string {
   return String(u || "").trim().replace(/\/$/, "");
@@ -173,9 +215,7 @@ router.get("/media", async (req: any, res: any): Promise<void> => {
       return;
     }
 
-    const r: any = await fetch(url, {
-      signal: AbortSignal.timeout(55000),
-    });
+    const r: any = await fetch(url, { signal: AbortSignal.timeout(55000) });
     const data: any = await r.json().catch(() => ({}));
 
     if (!r.ok && !data?.success && !data?.ok) {
@@ -198,6 +238,14 @@ router.get("/media", async (req: any, res: any): Promise<void> => {
 
     const payload = normalizePayload(data, q);
     (payload as any).routedTo = base;
+    // Prefer same-origin proxy for file downloads (hidenplay may be down)
+    if (payload.download && typeof payload.download === "string") {
+      const fn = String(payload.title || q || "video")
+        .replace(/[^\w.\-]+/g, "_")
+        .slice(0, 80);
+      (payload as any).proxyDownload =
+        `/api/proxy-download?url=${encodeURIComponent(payload.download)}&filename=${encodeURIComponent(fn + ".mp4")}`;
+    }
     res.json(payload);
   } catch (e: any) {
     res.status(502).json({
