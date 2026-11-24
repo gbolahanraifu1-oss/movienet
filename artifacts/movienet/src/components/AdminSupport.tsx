@@ -1,7 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
 import { useAuth } from "@clerk/react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Lock, Unlock, Send, RefreshCw } from "lucide-react";
 
 type Ticket = {
@@ -17,7 +15,7 @@ type Ticket = {
 
 type Msg = { id: number; sender: string; body: string; createdAt: string };
 
-/** Drop into Admin under a "Support" tab */
+/** Admin Support tab — no shadcn deps (plain HTML) so it can't break Admin */
 export function AdminSupport() {
   const { getToken } = useAuth();
   const api = useCallback(async (path: string, init?: RequestInit) => {
@@ -29,7 +27,7 @@ export function AdminSupport() {
     if (token) headers.Authorization = `Bearer ${token}`;
     const r = await fetch(path, { ...init, headers, credentials: "include" });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || r.statusText);
+    if (!r.ok) throw new Error(d.error || d.message || `HTTP ${r.status}`);
     return d;
   }, [getToken]);
 
@@ -43,10 +41,12 @@ export function AdminSupport() {
 
   async function loadList() {
     try {
+      setErr(null);
       const d = await api(`/api/admin/support/tickets?status=${statusFilter}`);
       setTickets(d.tickets || []);
     } catch (e: any) {
       setErr(e.message);
+      setTickets([]);
     }
   }
 
@@ -58,12 +58,14 @@ export function AdminSupport() {
       setMessages(d.messages || []);
     } catch (e: any) {
       setErr(e.message);
+      setMessages([]);
     }
   }
 
   async function send() {
     if (!active || !reply.trim()) return;
     setBusy(true);
+    setErr(null);
     try {
       await api(`/api/support/tickets/${encodeURIComponent(active)}/messages`, {
         method: "POST",
@@ -82,6 +84,7 @@ export function AdminSupport() {
   async function setStatus(status: string) {
     if (!active) return;
     setBusy(true);
+    setErr(null);
     try {
       await api(`/api/admin/support/tickets/${encodeURIComponent(active)}`, {
         method: "PATCH",
@@ -98,6 +101,7 @@ export function AdminSupport() {
 
   useEffect(() => {
     loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter]);
 
   return (
@@ -113,11 +117,20 @@ export function AdminSupport() {
           <option value="closed">Closed</option>
           <option value="all">All</option>
         </select>
-        <Button type="button" variant="outline" size="sm" onClick={loadList}>
+        <button
+          type="button"
+          onClick={() => loadList()}
+          className="rounded-lg border border-white/10 p-2 text-zinc-300 hover:text-white"
+          title="Refresh"
+        >
           <RefreshCw className="w-4 h-4" />
-        </Button>
+        </button>
       </div>
-      {err && <p className="text-sm text-red-400">{err}</p>}
+
+      {err && (
+        <p className="text-sm text-red-400 break-words">{err}</p>
+      )}
+
       <div className="grid md:grid-cols-2 gap-4">
         <div className="rounded-xl border border-white/10 divide-y divide-white/5 max-h-[480px] overflow-y-auto">
           {tickets.map((t) => (
@@ -139,45 +152,76 @@ export function AdminSupport() {
             <p className="p-4 text-sm text-zinc-500">No tickets.</p>
           )}
         </div>
+
         <div className="rounded-xl border border-white/10 flex flex-col min-h-[320px]">
           {!active ? (
             <p className="p-6 text-zinc-500 text-sm">Select a ticket</p>
           ) : (
             <>
-              <div className="p-3 border-b border-white/10 flex gap-2">
-                <Button type="button" size="sm" variant="outline" onClick={() => setStatus("locked")} disabled={busy}>
-                  <Lock className="w-3 h-3 mr-1" /> Lock
-                </Button>
-                <Button type="button" size="sm" variant="outline" onClick={() => setStatus("open")} disabled={busy}>
-                  <Unlock className="w-3 h-3 mr-1" /> Reopen
-                </Button>
-                <Button type="button" size="sm" variant="outline" onClick={() => setStatus("closed")} disabled={busy}>
+              <div className="p-3 border-b border-white/10 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStatus("locked")}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-1.5 text-xs disabled:opacity-40"
+                >
+                  <Lock className="w-3 h-3" /> Lock
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatus("open")}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-1.5 text-xs disabled:opacity-40"
+                >
+                  <Unlock className="w-3 h-3" /> Reopen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatus("closed")}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-1.5 text-xs disabled:opacity-40"
+                >
                   Close
-                </Button>
+                </button>
               </div>
               <div className="flex-1 overflow-y-auto p-3 space-y-2 max-h-[320px]">
                 {messages.map((m) => (
                   <div
                     key={m.id}
                     className={`text-sm rounded-lg px-3 py-2 ${
-                      m.sender === "admin" ? "bg-violet-600/30 ml-6" : "bg-zinc-800 mr-6"
+                      m.sender === "admin"
+                        ? "bg-violet-600/30 ml-6"
+                        : "bg-zinc-800 mr-6"
                     }`}
                   >
-                    <span className="text-[10px] uppercase text-zinc-400">{m.sender}</span>
+                    <span className="text-[10px] uppercase text-zinc-400">
+                      {m.sender}
+                    </span>
                     <p className="whitespace-pre-wrap">{m.body}</p>
                   </div>
                 ))}
               </div>
               <div className="p-3 border-t border-white/10 flex gap-2">
-                <Input
+                <input
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}
                   placeholder="Reply as support…"
-                  className="bg-zinc-950"
+                  className="flex-1 rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      send();
+                    }
+                  }}
                 />
-                <Button type="button" onClick={send} disabled={busy || !reply.trim()}>
+                <button
+                  type="button"
+                  onClick={send}
+                  disabled={busy || !reply.trim()}
+                  className="rounded-lg bg-violet-600 disabled:opacity-40 px-3 py-2"
+                >
                   <Send className="w-4 h-4" />
-                </Button>
+                </button>
               </div>
             </>
           )}
