@@ -28,12 +28,32 @@ function recordGuestDownload(): void {
   }
 }
 
-/** Same-origin proxy — never hit hidenplay for series/anime downloads */
+/** Proxy only when CDN blocks hotlink. Series direct links work in browser (Copy link). */
+function needsProxy(directUrl: string): boolean {
+  try {
+    const h = new URL(directUrl).hostname.toLowerCase();
+    return (
+      h.includes("vidlink") ||
+      h.includes("hakunaymatata") ||
+      h.includes("aoneroom")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function buildProxyDownloadUrl(directUrl: string, filename: string): string {
   const q = new URLSearchParams();
   q.set("url", directUrl);
   q.set("filename", filename);
   return `/api/proxy-download?${q.toString()}`;
+}
+
+/** Same URL as Copy link when possible — that's what actually works. */
+function pickDownloadUrl(directUrl: string, filename: string, serverProxy?: string): string {
+  if (!needsProxy(directUrl)) return directUrl;
+  if (serverProxy && serverProxy.startsWith("/")) return serverProxy;
+  return buildProxyDownloadUrl(directUrl, filename);
 }
 
 function safeFilename(title: string, season: string, episode: string): string {
@@ -51,8 +71,8 @@ function triggerDownload(url: string, filename: string) {
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
-  a.rel = "noopener";
-  a.target = "_self";
+  a.rel = "noopener noreferrer";
+  a.target = "_blank";
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -160,16 +180,17 @@ export function DownloadPage() {
       const direct = String(downloadUrl);
       const fname = safeFilename(String(data.title || cleanTitle), season, episode || "");
       // Prefer server-built same-origin proxy; never route through down movie VPS
-      const proxied =
-        (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
-        buildProxyDownloadUrl(direct, fname);
+      const serverProxy =
+        typeof data?.proxyDownload === "string" ? data.proxyDownload : "";
+      const downloadHref = pickDownloadUrl(direct, fname, serverProxy);
       setFinalUrl(direct);
-      setProxyUrl(proxied);
+      setProxyUrl(downloadHref);
       if (!isSignedIn) recordGuestDownload();
       setStatus("done");
 
       try {
-        triggerDownload(proxied, fname);
+        // Auto-download uses same URL as Copy link for series/anime CDNs
+        triggerDownload(downloadHref, fname);
       } catch {
         /* user can tap button */
       }
@@ -182,7 +203,10 @@ export function DownloadPage() {
   function handleOpenDownload(e?: React.MouseEvent) {
     e?.preventDefault();
     const fname = safeFilename(resolvedTitle, season, episode || "");
-    const url = proxyUrl || (finalUrl ? buildProxyDownloadUrl(finalUrl, fname) : "");
+    // Prefer stored URL (already direct for series); fallback to finalUrl
+    const url =
+      proxyUrl ||
+      (finalUrl ? pickDownloadUrl(finalUrl, fname) : "");
     if (!url) return;
     triggerDownload(url, fname);
   }
