@@ -39,14 +39,24 @@ function safeFilename(title: string, season: string, episode: string): string {
   return `${base || "download"}.mp4`;
 }
 
-/** Open the real CDN link (same URL as Copy). No proxy. */
+/**
+ * Site is HTTPS. Browser blocks http:// media (mixed content).
+ * Series CDN serves the same file on https — upgrade scheme only.
+ */
+function secureUrl(url: string): string {
+  const u = String(url || "").trim();
+  if (!u) return "";
+  if (u.startsWith("http://")) return "https://" + u.slice(7);
+  return u;
+}
+
+/** Open the real CDN link (same as Copy). No proxy. */
 function openDirect(url: string) {
-  if (!url) return;
-  // window.open / location works for http CDN links; <a download> fails cross-origin
-  const w = window.open(url, "_blank", "noopener,noreferrer");
+  const href = secureUrl(url);
+  if (!href) return;
+  const w = window.open(href, "_blank", "noopener,noreferrer");
   if (!w) {
-    // popup blocked — navigate same tab
-    window.location.href = url;
+    window.location.href = href;
   }
 }
 
@@ -148,7 +158,7 @@ export function DownloadPage() {
       }
 
       if (data.title) setResolvedTitle(String(data.title));
-      const direct = String(downloadUrl);
+      const direct = secureUrl(String(downloadUrl));
       setFinalUrl(direct);
       if (!isSignedIn) recordGuestDownload();
       setStatus("done");
