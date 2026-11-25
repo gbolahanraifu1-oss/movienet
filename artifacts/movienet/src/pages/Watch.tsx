@@ -35,13 +35,13 @@ const EMBED_SOURCES: EmbedSource[] = [
   },
 ];
 
-const VPS_HTTPS = "https://movienetapi.hidenplay.net";
-
-const VPS_SECRET = String(
-  import.meta.env.VITE_STREAM_API_SECRET ||
-    import.meta.env.VITE_SCRAPER_API_SECRET ||
-    "eYW2lW1n9HGgVGdB6LApVfaosFB9mxHm" // Fallback if env fails
-).trim();
+/** Prefer same-origin API — series live on Spaceify, not hidenplay */
+function secureUrl(url: string): string {
+  const u = String(url || "").trim();
+  if (!u) return "";
+  if (u.startsWith("http://")) return "https://" + u.slice(7);
+  return u;
+}
 
 function loadVideoJs(): Promise<any> {
   if ((window as any).videojs) return Promise.resolve((window as any).videojs);
@@ -63,26 +63,19 @@ function isDirectFile(url: string): boolean {
 }
 
 function buildPlayUrl(streamUrl: string, referer: string): { playUrl: string; type: string } {
-  // Direct MP4/MKV from gate hosts often have bad SSL / mixed content → always proxy via VPS
-  if (isDirectFile(streamUrl)) {
-    const params = new URLSearchParams();
-    params.set("url", streamUrl);
-    params.set("filename", "stream.mp4");
-    params.set("stream", "1");
-    if (VPS_SECRET) params.set("secret", VPS_SECRET);
-    let playUrl = `${VPS_HTTPS}/proxy-download?${params.toString()}`;
-    playUrl = playUrl.replace(/^http:\/\//i, "https://");
-    return { playUrl, type: "video/mp4" };
+  const secure = secureUrl(streamUrl);
+  // Direct MP4: play HTTPS CDN URL in player (no hidenplay)
+  if (isDirectFile(secure)) {
+    return { playUrl: secure, type: "video/mp4" };
   }
+  // HLS / other: ask our API for a playable URL (routes to correct VPS)
   const params = new URLSearchParams();
-  params.set("url", streamUrl);
+  params.set("url", secure || streamUrl);
   params.set("referer", referer || "https://iptv-org.github.io/");
-  if (VPS_SECRET) params.set("secret", VPS_SECRET);
-
-  let playUrl = `${VPS_HTTPS}/stream?${params.toString()}`;
-  playUrl = playUrl.replace(/^http:\/\//i, "https://");
-
-  return { playUrl, type: "application/x-mpegURL" };
+  return {
+    playUrl: `/api/play-hls?${params.toString()}`,
+    type: "application/x-mpegURL",
+  };
 }
 
 export function WatchPage() {
@@ -158,11 +151,8 @@ export function WatchPage() {
           q.set("episode", String(episode));
           q.set("season", String(season));
         }
-        // Title is enough for VPS /api/download (matches cache). tmdb optional.
-
-        // BYPASS VERCEL: Hit VPS directly
-        const vpsUrl = `${VPS_HTTPS}/api/download?${q.toString()}`;
-        const mediaRes = await fetch(vpsUrl);
+        // Same-origin — api-server routes series → SERIES_API_BASE (Spaceify)
+        const mediaRes = await fetch(`/api/media?${q.toString()}`);
         const media = await mediaRes.json().catch(() => ({}));
         
         if (destroyed) return;
@@ -186,13 +176,27 @@ export function WatchPage() {
           return;
         }
 
-        if (!isDirectFile(streamUrl) && !VPS_SECRET) {
-          setPlayerError("Player is not configured. Add VITE_STREAM_API_SECRET.");
-          setPlayerLoading(false);
-          return;
+        const { playUrl, type: mime } = buildPlayUrl(streamUrl, referer);
+        // play-hls returns JSON with playUrl — resolve if needed
+        let finalPlay = playUrl;
+        let finalMime = mime;
+        if (playUrl.startsWith("/api/play-hls")) {
+          try {
+            const pr = await fetch(playUrl);
+            const pj = await pr.json().catch(() => ({}));
+            if (pj?.playUrl) finalPlay = secureUrl(String(pj.playUrl));
+            else if (isDirectFile(streamUrl)) {
+              finalPlay = secureUrl(streamUrl);
+              finalMime = "video/mp4";
+            }
+          } catch {
+            if (isDirectFile(streamUrl)) {
+              finalPlay = secureUrl(streamUrl);
+              finalMime = "video/mp4";
+            }
+          }
         }
 
-        const { playUrl, type: mime } = buildPlayUrl(streamUrl, referer);
         const videojs = await loadVideoJs();
         
         if (destroyed || !videoRef.current) return;
@@ -218,7 +222,7 @@ export function WatchPage() {
             nativeAudioTracks: false,
             nativeVideoTracks: false,
           },
-          sources: [{ src: playUrl, type: mime }],
+          sources: [{ src: finalPlay, type: finalMime }],
         });
         
         playerRef.current = player;
