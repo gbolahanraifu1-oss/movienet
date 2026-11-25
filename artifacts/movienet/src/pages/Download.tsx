@@ -28,34 +28,6 @@ function recordGuestDownload(): void {
   }
 }
 
-/** Proxy only when CDN blocks hotlink. Series direct links work in browser (Copy link). */
-function needsProxy(directUrl: string): boolean {
-  try {
-    const h = new URL(directUrl).hostname.toLowerCase();
-    return (
-      h.includes("vidlink") ||
-      h.includes("hakunaymatata") ||
-      h.includes("aoneroom")
-    );
-  } catch {
-    return false;
-  }
-}
-
-function buildProxyDownloadUrl(directUrl: string, filename: string): string {
-  const q = new URLSearchParams();
-  q.set("url", directUrl);
-  q.set("filename", filename);
-  return `/api/proxy-download?${q.toString()}`;
-}
-
-/** Same URL as Copy link when possible — that's what actually works. */
-function pickDownloadUrl(directUrl: string, filename: string, serverProxy?: string): string {
-  if (!needsProxy(directUrl)) return directUrl;
-  if (serverProxy && serverProxy.startsWith("/")) return serverProxy;
-  return buildProxyDownloadUrl(directUrl, filename);
-}
-
 function safeFilename(title: string, season: string, episode: string): string {
   const base = title
     .replace(/[^\w\s\-().]/g, "")
@@ -67,15 +39,15 @@ function safeFilename(title: string, season: string, episode: string): string {
   return `${base || "download"}.mp4`;
 }
 
-function triggerDownload(url: string, filename: string) {
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.rel = "noopener noreferrer";
-  a.target = "_blank";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+/** Open the real CDN link (same URL as Copy). No proxy. */
+function openDirect(url: string) {
+  if (!url) return;
+  // window.open / location works for http CDN links; <a download> fails cross-origin
+  const w = window.open(url, "_blank", "noopener,noreferrer");
+  if (!w) {
+    // popup blocked — navigate same tab
+    window.location.href = url;
+  }
 }
 
 export function DownloadPage() {
@@ -104,7 +76,6 @@ export function DownloadPage() {
   const [elapsed, setElapsed] = useState(0);
   const [errorMsg, setErrorMsg] = useState("");
   const [finalUrl, setFinalUrl] = useState("");
-  const [proxyUrl, setProxyUrl] = useState("");
   const [resolvedTitle, setResolvedTitle] = useState(cleanTitle);
   const [copied, setCopied] = useState(false);
   const startedRef = useRef(false);
@@ -178,19 +149,13 @@ export function DownloadPage() {
 
       if (data.title) setResolvedTitle(String(data.title));
       const direct = String(downloadUrl);
-      const fname = safeFilename(String(data.title || cleanTitle), season, episode || "");
-      // Prefer server-built same-origin proxy; never route through down movie VPS
-      const serverProxy =
-        typeof data?.proxyDownload === "string" ? data.proxyDownload : "";
-      const downloadHref = pickDownloadUrl(direct, fname, serverProxy);
       setFinalUrl(direct);
-      setProxyUrl(downloadHref);
       if (!isSignedIn) recordGuestDownload();
       setStatus("done");
 
+      // Auto-open real link (same as Copy / Open download)
       try {
-        // Auto-download uses same URL as Copy link for series/anime CDNs
-        triggerDownload(downloadHref, fname);
+        openDirect(direct);
       } catch {
         /* user can tap button */
       }
@@ -202,13 +167,8 @@ export function DownloadPage() {
 
   function handleOpenDownload(e?: React.MouseEvent) {
     e?.preventDefault();
-    const fname = safeFilename(resolvedTitle, season, episode || "");
-    // Prefer stored URL (already direct for series); fallback to finalUrl
-    const url =
-      proxyUrl ||
-      (finalUrl ? pickDownloadUrl(finalUrl, fname) : "");
-    if (!url) return;
-    triggerDownload(url, fname);
+    if (!finalUrl) return;
+    openDirect(finalUrl);
   }
 
   async function handleCopy() {
@@ -284,7 +244,6 @@ export function DownloadPage() {
 
           <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-8">
             <div className="flex flex-col items-center gap-4">
-              {/* 5s countdown */}
               {status === "countdown" && (
                 <>
                   <div className="w-20 h-20 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center">
@@ -295,7 +254,6 @@ export function DownloadPage() {
                 </>
               )}
 
-              {/* same style as before — spinning ring, not "Fetching link" text */}
               {status === "preparing" && (
                 <>
                   <div className="w-20 h-20 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center">
@@ -312,13 +270,18 @@ export function DownloadPage() {
                     <CheckCircle2 className="w-10 h-10 text-primary" />
                   </div>
                   <p className="text-white font-semibold text-lg">Ready</p>
-                  <button
-                    type="button"
-                    onClick={handleOpenDownload}
+                  <a
+                    href={finalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleOpenDownload(e);
+                    }}
                     className="flex items-center gap-2 bg-primary hover:bg-primary/90 rounded-full px-8 py-3 text-sm font-bold text-white"
                   >
                     <Download className="w-4 h-4" /> Download file
-                  </button>
+                  </a>
                   <button
                     type="button"
                     onClick={handleCopy}
