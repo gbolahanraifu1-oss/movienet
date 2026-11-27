@@ -8,12 +8,6 @@ import router from "./routes/index.js";
 import { logger } from "./lib/logger.js";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware } from "./middlewares/clerkProxyMiddleware.js";
 
-// ✅ FIX 1: Added `.js` extensions to these 4 relative imports
-import watchlist from "./routes/watchlist.js";
-import reminders from "./routes/reminders.js";
-import badges from "./routes/badges.js";
-import supportThread from "./routes/support-thread.js"; 
-
 const app = express();
 
 app.use(
@@ -44,21 +38,15 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// ✅ FIX 2: Clerk Middleware moved BEFORE the routes
-// This ensures `req.auth` is populated before any `requireAuth` checks run.
+// Populate Clerk auth context before protected API routes run.
 const clerkPublishableKey =
   process.env.CLERK_PUBLISHABLE_KEY ?? process.env.VITE_CLERK_PUBLISHABLE_KEY;
 app.use(clerkMiddleware({ publishableKey: clerkPublishableKey }));
 
-// Mount your custom routes (now auth context is ready)
-app.use(watchlist);
-app.use(reminders);
-app.use(badges);
-app.use(supportThread);
-
-// Nkiri download proxy
+// Media / download / series-anime split routing
 registerMedia(app);
 
+// All /api/* routes (movies, admin, watchlist, reminders, badges, support, …)
 app.use("/api", router);
 
 export default app;
