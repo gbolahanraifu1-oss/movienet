@@ -175,6 +175,15 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
                     <Play className="w-5 h-5 mr-2 fill-current" /> Watch Now
                   </Link>
                 </Button>
+
+            <WatchlistButton
+  contentId={id}
+  contentType={type} // movie | series | anime
+  title={title}
+  posterUrl={poster}
+/>
+
+      
               ) : (
                 <Show when="signed-in" fallback={<Button disabled className="w-full h-12 bg-zinc-800 text-zinc-400">Sign in to set reminder</Button>}>
                   <Button 
@@ -182,6 +191,7 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
                     disabled={createReminder.isPending}
                     className="w-full bg-white text-black hover:bg-zinc-200 font-bold h-12 text-lg shadow-lg shadow-white/10"
                   >
+
                     <Bell className="w-5 h-5 mr-2" /> Remind Me
                   </Button>
                 </Show>
