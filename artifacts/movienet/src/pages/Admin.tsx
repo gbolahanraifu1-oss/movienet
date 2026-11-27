@@ -62,6 +62,14 @@ type CrawlerStatus = {
   endpoints?: Partial<Record<"movie" | "tv" | "anime", EpStatus>>;
 };
 
+export const BADGE_PRESETS = [
+  { badge: "ceo", label: "CEO" },
+  { badge: "admin", label: "ADMIN" },
+  { badge: "mod", label: "MOD" },
+  { badge: "vip", label: "VIP" },
+  { badge: "", label: "Clear" },
+] as const;
+
 export function Admin() {
   const { isLoaded, isSignedIn, userId, getToken } = useAuth();
   const [tab, setTab] = useState<"crawler" | "announcements" | "users" | "support">("crawler");
@@ -327,6 +335,18 @@ export function Admin() {
     }
   }
 
+  async function setBadge(id: string, badge: string, label: string) {
+    try {
+      await api(`/api/admin/users/${id}/badge`, {
+        method: "POST",
+        body: JSON.stringify({ badge, label }),
+      });
+      await loadUsers();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }
+
   if (!isLoaded) {
     return (
       <div className="min-h-screen bg-zinc-950 text-white flex items-center justify-center p-6">
@@ -373,318 +393,319 @@ export function Admin() {
   }
 
   return (
-      <div className="min-h-screen bg-zinc-950 text-white pb-24">
-        <div className="max-w-6xl mx-auto px-4 pt-8 space-y-6">
-          <h1 className="text-2xl font-bold">Admin</h1>
+    <div className="min-h-screen bg-zinc-950 text-white pb-24">
+      <div className="max-w-6xl mx-auto px-4 pt-8 space-y-6">
+        <h1 className="text-2xl font-bold">Admin</h1>
 
-          {err && (
-            <div className="rounded-xl border border-red-500/40 bg-red-500/10 text-red-200 text-sm p-3">
-              {err}
-            </div>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                ["crawler", "Crawler", Bot],
-                ["announcements", "Announcements", Megaphone],
-                ["users", "Users", Users],
-                ["support", "Support", MessageSquare],
-              ] as const
-            ).map(([id, label, Icon]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium ${
-                  tab === id
-                    ? "bg-violet-600 text-white"
-                    : "bg-zinc-900 text-zinc-300 border border-white/10"
-                }`}
-              >
-                <Icon className="w-4 h-4" /> {label}
-              </button>
-            ))}
+        {err && (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 text-red-200 text-sm p-3">
+            {err}
           </div>
+        )}
 
-          {tab === "crawler" && (
-            <div className="space-y-5">
-              <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 flex flex-wrap items-center gap-3">
-                <div className="mr-auto">
-                  <p className="font-semibold">Crawlers</p>
-                  <p className="text-xs text-zinc-500">
-                    Own start page per box. Blank = page 1. Type any number (200, 300…).
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["crawler", "Crawler", Bot],
+              ["announcements", "Announcements", Megaphone],
+              ["users", "Users", Users],
+              ["support", "Support", MessageSquare],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium ${
+                tab === id
+                  ? "bg-violet-600 text-white"
+                  : "bg-zinc-900 text-zinc-300 border border-white/10"
+              }`}
+            >
+              <Icon className="w-4 h-4" /> {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "crawler" && (
+          <div className="space-y-5">
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 flex flex-wrap items-center gap-3">
+              <div className="mr-auto">
+                <p className="font-semibold">Crawlers</p>
+                <p className="text-xs text-zinc-500">
+                  Own start page per box. Blank = page 1. Type any number (200, 300…).
+                </p>
+              </div>
+              <label className="text-xs text-zinc-400">Max pages</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={pages === 0 ? "" : String(pages)}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/[^\d]/g, "");
+                  setPages(v === "" ? 0 : Number(v));
+                }}
+                placeholder="0 = deep"
+                className="w-24 rounded-lg bg-zinc-950 border border-white/10 px-2 py-1.5 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => loadCrawl()}
+                className="p-2 rounded-lg border border-white/10 text-zinc-400"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => startCrawl("all")}
+                className="rounded-xl bg-emerald-600 disabled:opacity-40 px-4 py-2 text-sm font-semibold flex items-center gap-2"
+              >
+                <Play className="w-4 h-4" /> Start all 3
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={stopCrawl}
+                className="rounded-xl border border-red-500/40 text-red-300 disabled:opacity-40 px-4 py-2 text-sm flex items-center gap-2"
+              >
+                <Square className="w-4 h-4" /> Stop all
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4">
+              <p className="text-sm font-semibold mb-3">Combined cache</p>
+              <div className="flex flex-wrap gap-3">
+                <div className="rounded-xl bg-zinc-950 border border-white/5 px-4 py-2 min-w-[100px]">
+                  <p className="text-[10px] uppercase text-zinc-500">Total</p>
+                  <p className="font-mono font-bold text-lg">
+                    {crawl?.totalEntries ?? crawl?.entries ?? "—"}
                   </p>
                 </div>
-                <label className="text-xs text-zinc-400">Max pages</label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={pages === 0 ? "" : String(pages)}
-                  onChange={(e) => {
-                    const v = e.target.value.replace(/[^\d]/g, "");
-                    setPages(v === "" ? 0 : Number(v));
-                  }}
-                  placeholder="0 = deep"
-                  className="w-24 rounded-lg bg-zinc-950 border border-white/10 px-2 py-1.5 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => loadCrawl()}
-                  className="p-2 rounded-lg border border-white/10 text-zinc-400"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => startCrawl("all")}
-                  className="rounded-xl bg-emerald-600 disabled:opacity-40 px-4 py-2 text-sm font-semibold flex items-center gap-2"
-                >
-                  <Play className="w-4 h-4" /> Start all 3
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={stopCrawl}
-                  className="rounded-xl border border-red-500/40 text-red-300 disabled:opacity-40 px-4 py-2 text-sm flex items-center gap-2"
-                >
-                  <Square className="w-4 h-4" /> Stop all
-                </button>
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4">
-                <p className="text-sm font-semibold mb-3">Combined cache</p>
-                <div className="flex flex-wrap gap-3">
-                  <div className="rounded-xl bg-zinc-950 border border-white/5 px-4 py-2 min-w-[100px]">
-                    <p className="text-[10px] uppercase text-zinc-500">Total</p>
-                    <p className="font-mono font-bold text-lg">
-                      {crawl?.totalEntries ?? crawl?.entries ?? "—"}
-                    </p>
-                  </div>
-                  {Object.entries(crawl?.cacheByType || {}).map(([k, v]) => (
-                    <div
-                      key={k}
-                      className="rounded-xl bg-zinc-950 border border-white/5 px-4 py-2 min-w-[90px]"
-                    >
-                      <p className="text-[10px] uppercase text-zinc-500">{k}</p>
-                      <p className="font-mono font-bold text-lg">{String(v)}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {(
-                  [
-                    ["movie", "Movies"],
-                    ["tv", "Series"],
-                    ["anime", "Anime"],
-                  ] as const
-                ).map(([key, label]) => {
-                  const ep = crawl?.endpoints?.[key];
-                  const ec = ep?.crawler;
-                  const run = !!(ep?.running || ec?.running || ec?.isCrawling);
-                  const hasUrl = !!ep?.routedTo;
-                  const down = !!(ep?.error && hasUrl);
-                  const badgeCls = run
-                    ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-                    : !hasUrl
-                      ? "bg-red-500/20 text-red-400 border-red-500/40"
-                      : down
-                        ? "bg-orange-500/20 text-orange-300 border-orange-500/40"
-                        : "bg-amber-500/20 text-amber-300 border-amber-500/40";
-                  const badgeLabel = run
-                    ? "RUNNING"
-                    : !hasUrl
-                      ? "NO URL"
-                      : down
-                        ? "DOWN"
-                        : "READY";
-                  const cardBorder = run
-                    ? "border-emerald-500/40"
-                    : !hasUrl
-                      ? "border-red-500/30"
-                      : "border-amber-500/25";
-
-                  return (
-                    <div
-                      key={key}
-                      className={`rounded-2xl border ${cardBorder} bg-zinc-900/60 p-4 flex flex-col gap-3`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-semibold">{label}</p>
-                          <p
-                            className="text-[10px] font-mono text-zinc-500 truncate"
-                            title={ep?.routedTo || ep?.error || ""}
-                          >
-                            {ep?.routedTo || ep?.error || "—"}
-                          </p>
-                        </div>
-                        <span
-                          className={`shrink-0 text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full border ${badgeCls}`}
-                        >
-                          {badgeLabel}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-center text-xs">
-                        <div className="rounded-lg bg-black/30 px-2 py-1.5">
-                          <p className="text-zinc-500 text-[9px]">Page</p>
-                          <p className="font-mono font-semibold">
-                            {ec?.page != null
-                              ? `${ec.page}/${ec.maxPages ?? "?"}`
-                              : "—"}
-                          </p>
-                        </div>
-                        <div className="rounded-lg bg-black/30 px-2 py-1.5">
-                          <p className="text-zinc-500 text-[9px]">Entries</p>
-                          <p className="font-mono font-semibold">{ep?.entries ?? 0}</p>
-                        </div>
-                        <div className="rounded-lg bg-black/30 px-2 py-1.5">
-                          <p className="text-zinc-500 text-[9px]">Saved</p>
-                          <p className="font-mono">{ec?.saved ?? 0}</p>
-                        </div>
-                        <div className="rounded-lg bg-black/30 px-2 py-1.5">
-                          <p className="text-zinc-500 text-[9px]">Fail</p>
-                          <p className="font-mono">{ec?.failed ?? 0}</p>
-                        </div>
-                      </div>
-
-                      {ec?.lastTitle ? (
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          Last: {ec.lastTitle}
-                        </p>
-                      ) : null}
-
-                      <div className="mt-auto space-y-2 pt-1">
-                        <label className="text-[10px] text-zinc-500 uppercase">
-                          Start from page
-                        </label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={startPages[key]}
-                          onChange={(e) => {
-                            const v = e.target.value.replace(/[^\d]/g, "");
-                            setStartPages((s) => ({ ...s, [key]: v }));
-                          }}
-                          placeholder="e.g. 200"
-                          className="w-full rounded-lg bg-zinc-950 border border-violet-500/40 px-3 py-2 text-sm text-violet-100 font-mono"
-                        />
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => startCrawl(key)}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl bg-violet-600 disabled:opacity-40 hover:bg-violet-500 py-2.5 text-sm font-semibold"
-                        >
-                          <Play className="w-4 h-4" /> Start {label}
-                        </button>
-                      </div>
-
-                      {ec?.logs && ec.logs.length > 0 ? (
-                        <pre className="text-[10px] text-emerald-400/80 max-h-28 overflow-auto font-mono whitespace-pre-wrap bg-black/50 rounded-lg p-2">
-                          {ec.logs.slice(-8).join("\n")}
-                        </pre>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {tab === "announcements" && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-3">
-                <input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Title"
-                  className="w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm"
-                />
-                <textarea
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  placeholder="Message"
-                  rows={3}
-                  className="w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    value={level}
-                    onChange={(e) => setLevel(e.target.value)}
-                    className="rounded-lg bg-zinc-950 border border-white/10 px-2 py-2 text-sm"
-                  >
-                    <option value="info">info</option>
-                    <option value="warn">warn</option>
-                    <option value="success">success</option>
-                  </select>
-                  <select
-                    value={placement}
-                    onChange={(e) =>
-                      setPlacement(e.target.value as "center" | "top")
-                    }
-                    className="rounded-lg bg-zinc-950 border border-white/10 px-2 py-2 text-sm"
-                  >
-                    <option value="center">center</option>
-                    <option value="top">top</option>
-                  </select>
-                  <button
-                    type="button"
-                    disabled={busy || !title.trim()}
-                    onClick={createAnn}
-                    className="rounded-xl bg-violet-600 disabled:opacity-40 px-4 py-2 text-sm font-semibold"
-                  >
-                    Publish
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-2">
-                {anns.map((a) => (
+                {Object.entries(crawl?.cacheByType || {}).map(([k, v]) => (
                   <div
-                    key={a.id}
-                    className="rounded-xl border border-white/10 bg-zinc-900/40 p-4"
+                    key={k}
+                    className="rounded-xl bg-zinc-950 border border-white/5 px-4 py-2 min-w-[90px]"
                   >
-                    <div className="flex justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-sm">{a.title}</p>
-                        <p className="text-xs text-zinc-400 mt-1 whitespace-pre-wrap">
-                          {a.body}
-                        </p>
-                      </div>
-                      <div className="flex flex-col gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => toggleAnn(a.id, !a.active)}
-                          className="text-xs text-zinc-400"
-                        >
-                          {a.active ? "Disable" : "Enable"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteAnn(a.id)}
-                          className="text-xs text-red-400 flex items-center gap-1"
-                        >
-                          <Trash2 className="w-3 h-3" /> Delete
-                        </button>
-                      </div>
-                    </div>
+                    <p className="text-[10px] uppercase text-zinc-500">{k}</p>
+                    <p className="font-mono font-bold text-lg">{String(v)}</p>
                   </div>
                 ))}
               </div>
             </div>
-          )}
 
-          {tab === "users" && (
-            <div className="space-y-3">
-              <p className="text-zinc-500 text-sm">{users.length} users loaded</p>
-              {users.map((u) => (
-                <div
-                  key={u.id}
-                  className="rounded-xl border border-white/10 bg-zinc-900/40 p-4 flex items-center gap-3"
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {(
+                [
+                  ["movie", "Movies"],
+                  ["tv", "Series"],
+                  ["anime", "Anime"],
+                ] as const
+              ).map(([key, label]) => {
+                const ep = crawl?.endpoints?.[key];
+                const ec = ep?.crawler;
+                const run = !!(ep?.running || ec?.running || ec?.isCrawling);
+                const hasUrl = !!ep?.routedTo;
+                const down = !!(ep?.error && hasUrl);
+                const badgeCls = run
+                  ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
+                  : !hasUrl
+                    ? "bg-red-500/20 text-red-400 border-red-500/40"
+                    : down
+                      ? "bg-orange-500/20 text-orange-300 border-orange-500/40"
+                      : "bg-amber-500/20 text-amber-300 border-amber-500/40";
+                const badgeLabel = run
+                  ? "RUNNING"
+                  : !hasUrl
+                    ? "NO URL"
+                    : down
+                      ? "DOWN"
+                      : "READY";
+                const cardBorder = run
+                  ? "border-emerald-500/40"
+                  : !hasUrl
+                    ? "border-red-500/30"
+                    : "border-amber-500/25";
+
+                return (
+                  <div
+                    key={key}
+                    className={`rounded-2xl border ${cardBorder} bg-zinc-900/60 p-4 flex flex-col gap-3`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold">{label}</p>
+                        <p
+                          className="text-[10px] font-mono text-zinc-500 truncate"
+                          title={ep?.routedTo || ep?.error || ""}
+                        >
+                          {ep?.routedTo || ep?.error || "—"}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full border ${badgeCls}`}
+                      >
+                        {badgeLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-center text-xs">
+                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
+                        <p className="text-zinc-500 text-[9px]">Page</p>
+                        <p className="font-mono font-semibold">
+                          {ec?.page != null
+                            ? `${ec.page}/${ec.maxPages ?? "?"}`
+                            : "—"}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
+                        <p className="text-zinc-500 text-[9px]">Entries</p>
+                        <p className="font-mono font-semibold">{ep?.entries ?? 0}</p>
+                      </div>
+                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
+                        <p className="text-zinc-500 text-[9px]">Saved</p>
+                        <p className="font-mono">{ec?.saved ?? 0}</p>
+                      </div>
+                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
+                        <p className="text-zinc-500 text-[9px]">Fail</p>
+                        <p className="font-mono">{ec?.failed ?? 0}</p>
+                      </div>
+                    </div>
+
+                    {ec?.lastTitle ? (
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        Last: {ec.lastTitle}
+                      </p>
+                    ) : null}
+
+                    <div className="mt-auto space-y-2 pt-1">
+                      <label className="text-[10px] text-zinc-500 uppercase">
+                        Start from page
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={startPages[key]}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(/[^\d]/g, "");
+                          setStartPages((s) => ({ ...s, [key]: v }));
+                        }}
+                        placeholder="e.g. 200"
+                        className="w-full rounded-lg bg-zinc-950 border border-violet-500/40 px-3 py-2 text-sm text-violet-100 font-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => startCrawl(key)}
+                        className="w-full flex items-center justify-center gap-2 rounded-xl bg-violet-600 disabled:opacity-40 hover:bg-violet-500 py-2.5 text-sm font-semibold"
+                      >
+                        <Play className="w-4 h-4" /> Start {label}
+                      </button>
+                    </div>
+
+                    {ec?.logs && ec.logs.length > 0 ? (
+                      <pre className="text-[10px] text-emerald-400/80 max-h-28 overflow-auto font-mono whitespace-pre-wrap bg-black/50 rounded-lg p-2">
+                        {ec.logs.slice(-8).join("\n")}
+                      </pre>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {tab === "announcements" && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-3">
+              <input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Title"
+                className="w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm"
+              />
+              <textarea
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder="Message"
+                rows={3}
+                className="w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm"
+              />
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={level}
+                  onChange={(e) => setLevel(e.target.value)}
+                  className="rounded-lg bg-zinc-950 border border-white/10 px-2 py-2 text-sm"
                 >
+                  <option value="info">info</option>
+                  <option value="warn">warn</option>
+                  <option value="success">success</option>
+                </select>
+                <select
+                  value={placement}
+                  onChange={(e) =>
+                    setPlacement(e.target.value as "center" | "top")
+                  }
+                  className="rounded-lg bg-zinc-950 border border-white/10 px-2 py-2 text-sm"
+                >
+                  <option value="center">center</option>
+                  <option value="top">top</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={busy || !title.trim()}
+                  onClick={createAnn}
+                  className="rounded-xl bg-violet-600 disabled:opacity-40 px-4 py-2 text-sm font-semibold"
+                >
+                  Publish
+                </button>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {anns.map((a) => (
+                <div
+                  key={a.id}
+                  className="rounded-xl border border-white/10 bg-zinc-900/40 p-4"
+                >
+                  <div className="flex justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-sm">{a.title}</p>
+                      <p className="text-xs text-zinc-400 mt-1 whitespace-pre-wrap">
+                        {a.body}
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleAnn(a.id, !a.active)}
+                        className="text-xs text-zinc-400"
+                      >
+                        {a.active ? "Disable" : "Enable"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteAnn(a.id)}
+                        className="text-xs text-red-400 flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" /> Delete
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "users" && (
+          <div className="space-y-3">
+            <p className="text-zinc-500 text-sm">{users.length} users loaded</p>
+            {users.map((u) => (
+              <div
+                key={u.id}
+                className="rounded-xl border border-white/10 bg-zinc-900/40 p-4"
+              >
+                <div className="flex items-center gap-3">
                   <img
                     src={u.imageUrl}
                     alt=""
@@ -716,17 +737,31 @@ export function Admin() {
                     </button>
                   )}
                 </div>
-              ))}
-            </div>
-          )}
 
-          {tab === "support" && (
-            <div className="space-y-3">
-              <p className="text-sm text-zinc-400">Support tickets — reply and lock when done.</p>
-              <AdminSupport />
-            </div>
-          )}
-        </div>
+                <div className="flex flex-wrap gap-1 mt-2">
+                  {BADGE_PRESETS.map((p) => (
+                    <button
+                      key={p.badge || "clear"}
+                      type="button"
+                      onClick={() => setBadge(u.id, p.badge, p.label)}
+                      className="text-[10px] font-bold px-2 py-1 rounded-md border border-white/10 bg-zinc-800 text-zinc-200 hover:bg-violet-600/40"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === "support" && (
+          <div className="space-y-3">
+            <p className="text-sm text-zinc-400">Support tickets — reply and lock when done.</p>
+            <AdminSupport />
+          </div>
+        )}
       </div>
-    );
+    </div>
+  );
 }
