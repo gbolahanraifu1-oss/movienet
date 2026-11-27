@@ -1,9 +1,7 @@
-
 import { Router } from "express";
 import { getAuth } from "@clerk/express";
 
 const router = Router();
-
 let dbModulePromise: Promise<typeof import("@workspace/db")> | undefined;
 let tableReady = false;
 
@@ -13,21 +11,18 @@ function getDb() {
 
 function requireAuth(req: any, res: any, next: any) {
   const auth = getAuth(req);
-  const userId = auth?.userId;
-  if (!userId) {
-    res.status(401).json({ error: "Unauthorized — sign in to sync reminders across devices" });
+  if (!auth?.userId) {
+    res.status(401).json({ error: "Sign in to sync reminders" });
     return;
   }
-  req.userId = userId;
+  req.userId = auth.userId;
   next();
 }
 
-/** Ensure reminders table exists (idempotent) */
-async function ensureRemindersTable() {
+async function ensureTable() {
   if (tableReady) return;
   try {
     const mod = await getDb();
-    // Prefer pool if exported
     const pool = (mod as any).pool || (mod as any).db?.$client;
     if (pool?.query) {
       await pool.query(`
@@ -39,135 +34,104 @@ async function ensureRemindersTable() {
           content_title TEXT NOT NULL,
           poster_url TEXT,
           release_date TEXT NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          notified BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (user_id, content_id, content_type)
         );
         CREATE INDEX IF NOT EXISTS reminders_user_id_idx ON reminders (user_id);
+        ALTER TABLE reminders ADD COLUMN IF NOT EXISTS notified BOOLEAN NOT NULL DEFAULT FALSE;
       `);
     }
     tableReady = true;
   } catch (e) {
-    // drizzle path may still work if table exists from migration
-    console.warn("[reminders] ensure table:", (e as Error)?.message);
+    console.warn("[reminders] ensure:", (e as Error)?.message);
   }
 }
 
-function normalizeBody(body: any) {
-  const contentId = body?.contentId ?? body?.content_id ?? body?.id;
-  let contentType = body?.contentType ?? body?.content_type ?? body?.type ?? "movie";
-  // Keep series distinct if schema allows; else map to movie for storage
-  if (contentType === "tv") contentType = "series";
-  if (contentType !== "anime" && contentType !== "series") contentType = "movie";
-  // DB check constraint may only allow movie|anime — fold series → movie for profile sync
-  const dbType = contentType === "anime" ? "anime" : "movie";
-  const contentTitle = body?.contentTitle ?? body?.content_title ?? body?.title;
-  const posterUrl = body?.posterUrl ?? body?.poster_url ?? body?.poster ?? null;
-  let releaseDate = body?.releaseDate ?? body?.release_date ?? body?.date;
-  if (releaseDate && typeof releaseDate !== "string") {
-    try {
-      releaseDate = new Date(releaseDate).toISOString();
-    } catch {
-      releaseDate = null;
-    }
-  }
-  if (!releaseDate) releaseDate = new Date().toISOString();
-  return { contentId, contentType: dbType, contentTitle, posterUrl, releaseDate };
+function normType(t: any) {
+  const x = String(t || "movie").toLowerCase();
+  if (x === "tv" || x === "series") return "series";
+  if (x === "anime") return "anime";
+  return "movie";
 }
 
-router.get("/reminders", requireAuth, async (req: any, res: any): Promise<void> => {
+router.get("/api/reminders", requireAuth, async (req: any, res) => {
   try {
-    await ensureRemindersTable();
-    const { db, eq, remindersTable } = await getDb();
-    const reminders = await db
-      .select()
-      .from(remindersTable)
-      .where(eq(remindersTable.userId, req.userId));
-    res.json(
-      reminders.map((r: any) => ({
-        ...r,
-        createdAt: r.createdAt?.toISOString?.() ?? r.createdAt,
-      }))
+    await ensureTable();
+    const mod = await getDb();
+    const pool = (mod as any).pool || (mod as any).db?.$client;
+    if (!pool?.query) return res.json({ items: [], badgeCount: 0 });
+    // Mark released as notified-ready
+    await pool.query(
+      `UPDATE reminders SET notified = TRUE
+       WHERE user_id = $1 AND notified = FALSE
+         AND release_date IS NOT NULL AND release_date <> ''
+         AND release_date::date <= CURRENT_DATE`,
+      [req.userId]
+    ).catch(() => {});
+    const r = await pool.query(
+      `SELECT id, content_id, content_type, content_title, poster_url, release_date, notified, created_at
+       FROM reminders WHERE user_id = $1 ORDER BY release_date ASC NULLS LAST, created_at DESC LIMIT 100`,
+      [req.userId]
     );
-  } catch (err: any) {
-    req.log?.error?.({ err }, "Failed to get reminders");
-    res.status(500).json({
-      error: "Failed to fetch reminders",
-      detail: process.env.NODE_ENV === "development" ? String(err?.message || err) : undefined,
-    });
+    const items = (r.rows || []).map((row: any) => ({
+      id: row.id,
+      contentId: row.content_id,
+      contentType: row.content_type,
+      title: row.content_title,
+      posterUrl: row.poster_url,
+      releaseDate: row.release_date,
+      notified: !!row.notified,
+      released: !!row.notified,
+      createdAt: row.created_at,
+    }));
+    const badgeCount = items.filter((i: any) => i.released).length;
+    res.json({ items, badgeCount });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message || "Failed" });
   }
 });
 
-router.post("/reminders", requireAuth, async (req: any, res: any): Promise<void> => {
+router.post("/api/reminders", requireAuth, async (req: any, res) => {
   try {
-    await ensureRemindersTable();
-    const { contentId, contentType, contentTitle, posterUrl, releaseDate } = normalizeBody(
-      req.body || {}
+    await ensureTable();
+    const contentId = String(req.body?.contentId ?? req.body?.id ?? "").trim();
+    const contentType = normType(req.body?.contentType ?? req.body?.type);
+    const title = String(req.body?.title ?? req.body?.contentTitle ?? "Untitled").trim();
+    const posterUrl = req.body?.posterUrl ?? req.body?.poster_url ?? null;
+    const releaseDate = String(req.body?.releaseDate ?? req.body?.release_date ?? "").slice(0, 32);
+    if (!contentId) return res.status(400).json({ error: "contentId required" });
+
+    const mod = await getDb();
+    const pool = (mod as any).pool || (mod as any).db?.$client;
+    if (!pool?.query) return res.status(500).json({ error: "DB unavailable" });
+
+    await pool.query(
+      `INSERT INTO reminders (user_id, content_id, content_type, content_title, poster_url, release_date)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (user_id, content_id, content_type)
+       DO UPDATE SET content_title=EXCLUDED.content_title, poster_url=EXCLUDED.poster_url, release_date=EXCLUDED.release_date`,
+      [req.userId, contentId, contentType, title, posterUrl, releaseDate || "2099-01-01"]
     );
-
-    if (!contentId || !contentTitle) {
-      res.status(400).json({
-        error: "Missing required fields",
-        need: ["contentId", "contentTitle"],
-        got: Object.keys(req.body || {}),
-      });
-      return;
-    }
-
-    const { db, remindersTable } = await getDb();
-    const [reminder] = await db
-      .insert(remindersTable)
-      .values({
-        userId: req.userId,
-        contentId: String(contentId),
-        contentType,
-        contentTitle: String(contentTitle),
-        posterUrl: posterUrl || null,
-        releaseDate: String(releaseDate),
-      })
-      .returning();
-
-    res.status(201).json({
-      ...reminder,
-      createdAt: reminder.createdAt?.toISOString?.() ?? reminder.createdAt,
-    });
-  } catch (err: any) {
-    req.log?.error?.({ err }, "Failed to create reminder");
-    const msg = String(err?.message || err || "");
-    if (/relation .* does not exist|reminders/i.test(msg)) {
-      res.status(500).json({
-        error:
-          "Reminders table missing. Set DATABASE_URL and restart, or run: CREATE TABLE reminders (...).",
-        detail: msg.slice(0, 200),
-      });
-      return;
-    }
-    res.status(500).json({
-      error: "Failed to create reminder",
-      detail: process.env.NODE_ENV === "development" ? msg.slice(0, 200) : undefined,
-    });
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message || "Failed" });
   }
 });
 
-router.delete("/reminders/:id", requireAuth, async (req: any, res: any): Promise<void> => {
+router.delete("/api/reminders/:id", requireAuth, async (req: any, res) => {
   try {
-    await ensureRemindersTable();
-    const { db, and, eq, remindersTable } = await getDb();
-    const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const id = parseInt(rawId, 10);
-    if (Number.isNaN(id)) {
-      res.status(400).json({ error: "Invalid reminder id" });
-      return;
-    }
-    const [deleted] = await db
-      .delete(remindersTable)
-      .where(and(eq(remindersTable.id, id), eq(remindersTable.userId, req.userId)))
-      .returning();
-    if (!deleted) {
-      res.status(404).json({ error: "Reminder not found" });
-      return;
-    }
-    res.json({ ok: true });
-  } catch (err: any) {
-    res.status(500).json({ error: "Failed to delete reminder" });
+    await ensureTable();
+    const mod = await getDb();
+    const pool = (mod as any).pool || (mod as any).db?.$client;
+    if (!pool?.query) return res.status(500).json({ error: "DB unavailable" });
+    await pool.query(`DELETE FROM reminders WHERE id=$1 AND user_id=$2`, [
+      Number(req.params.id),
+      req.userId,
+    ]);
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message || "Failed" });
   }
 });
 
