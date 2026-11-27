@@ -1,34 +1,9 @@
 import { Router } from "express";
 import { getAuth } from "@clerk/express";
+import { getPool, adminIds } from "./db";
 
 const router = Router();
-let dbModulePromise: Promise<typeof import("@workspace/db")> | undefined;
 let tableReady = false;
-
-function getDb() {
-  return (dbModulePromise ??= import("@workspace/db"));
-}
-
-async function ensureTable() {
-  if (tableReady) return;
-  try {
-    const mod = await getDb();
-    const pool = (mod as any).pool || (mod as any).db?.$client;
-    if (pool?.query) {
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS user_badges (
-          user_id TEXT PRIMARY KEY,
-          badge TEXT NOT NULL DEFAULT '',
-          label TEXT NOT NULL DEFAULT '',
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-      `);
-    }
-    tableReady = true;
-  } catch (e) {
-    console.warn("[badges] ensure:", (e as Error)?.message);
-  }
-}
 
 function requireAuth(req: any, res: any, next: any) {
   const auth = getAuth(req);
@@ -40,14 +15,37 @@ function requireAuth(req: any, res: any, next: any) {
   next();
 }
 
-/** Public-ish: badge for a user (or self) */
-router.get("/api/users/:userId/badge", async (req: any, res: any) => {
+function requireAdmin(req: any, res: any, next: any) {
+  const auth = getAuth(req);
+  if (!auth?.userId || !adminIds().has(auth.userId)) {
+    res.status(403).json({ error: "Admin only" });
+    return;
+  }
+  req.userId = auth.userId;
+  next();
+}
+
+async function ensureTable() {
+  if (tableReady) return;
+  const p = await getPool();
+  if (!p) return;
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS user_badges (
+      user_id TEXT PRIMARY KEY,
+      badge TEXT NOT NULL DEFAULT '',
+      label TEXT NOT NULL DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  tableReady = true;
+}
+
+router.get("/users/:userId/badge", async (req, res) => {
   try {
     await ensureTable();
-    const mod = await getDb();
-    const pool = (mod as any).pool || (mod as any).db?.$client;
-    if (!pool?.query) return res.json({ badge: null, label: null });
-    const r = await pool.query(`SELECT badge, label FROM user_badges WHERE user_id=$1`, [
+    const p = await getPool();
+    if (!p) return res.json({ badge: null, label: null });
+    const r = await p.query(`SELECT badge, label FROM user_badges WHERE user_id=$1`, [
       req.params.userId,
     ]);
     const row = r.rows?.[0];
@@ -57,13 +55,12 @@ router.get("/api/users/:userId/badge", async (req: any, res: any) => {
   }
 });
 
-router.get("/api/me/badge", requireAuth, async (req: any, res: any) => {
+router.get("/me/badge", requireAuth, async (req: any, res) => {
   try {
     await ensureTable();
-    const mod = await getDb();
-    const pool = (mod as any).pool || (mod as any).db?.$client;
-    if (!pool?.query) return res.json({ badge: null, label: null });
-    const r = await pool.query(`SELECT badge, label FROM user_badges WHERE user_id=$1`, [
+    const p = await getPool();
+    if (!p) return res.json({ badge: null, label: null });
+    const r = await p.query(`SELECT badge, label FROM user_badges WHERE user_id=$1`, [
       req.userId,
     ]);
     const row = r.rows?.[0];
@@ -73,32 +70,21 @@ router.get("/api/me/badge", requireAuth, async (req: any, res: any) => {
   }
 });
 
-/** Admin: set badge  POST { badge, label }  badge: ceo|admin|mod|vip|"" */
-router.post("/api/admin/users/:userId/badge", requireAuth, async (req: any, res: any) => {
+router.post("/admin/users/:userId/badge", requireAdmin, async (req: any, res) => {
   try {
-    // Trust requireAdmin middleware if mounted behind it; else check env ADMIN_IDS
-    const admins = String(process.env.ADMIN_USER_IDS || process.env.ADMIN_IDS || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (admins.length && !admins.includes(req.userId)) {
-      return res.status(403).json({ error: "Admin only" });
-    }
     await ensureTable();
+    const p = await getPool();
+    if (!p) return res.status(503).json({ error: "DATABASE_URL missing" });
     const badge = String(req.body?.badge || "")
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, "")
       .slice(0, 24);
     const label = String(req.body?.label || badge.toUpperCase()).slice(0, 32);
-    const mod = await getDb();
-    const pool = (mod as any).pool || (mod as any).db?.$client;
-    if (!pool?.query) return res.status(500).json({ error: "DB unavailable" });
-
     if (!badge) {
-      await pool.query(`DELETE FROM user_badges WHERE user_id=$1`, [req.params.userId]);
+      await p.query(`DELETE FROM user_badges WHERE user_id=$1`, [req.params.userId]);
       return res.json({ success: true, badge: null });
     }
-    await pool.query(
+    await p.query(
       `INSERT INTO user_badges (user_id, badge, label, updated_at)
        VALUES ($1,$2,$3,NOW())
        ON CONFLICT (user_id) DO UPDATE SET badge=$2, label=$3, updated_at=NOW()`,
