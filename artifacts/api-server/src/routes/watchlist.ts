@@ -1,14 +1,5 @@
-import { Router, type Response, type Request, type NextFunction } from "express";
+import { Router } from "express";
 import { getAuth } from "@clerk/express";
-
-// Extend Express's Request so req.userId is typed everywhere
-declare global {
-  namespace Express {
-    interface Request {
-      userId?: string;
-    }
-  }
-}
 
 const router = Router();
 
@@ -19,7 +10,7 @@ function getDb() {
   return (dbModulePromise ??= import("@workspace/db"));
 }
 
-function requireAuth(req: Request, res: Response, next: NextFunction) {
+function requireAuth(req: any, res: any, next: any) {
   const auth = getAuth(req);
   if (!auth?.userId) {
     res.status(401).json({ error: "Sign in required" });
@@ -63,7 +54,7 @@ function normType(t: any) {
 }
 
 /** GET /api/watchlist */
-router.get("/api/watchlist", requireAuth, async (req: Request, res: Response) => {
+router.get("/api/watchlist", requireAuth, async (req: any, res: any) => {
   try {
     await ensureTable();
     const mod = await getDb();
@@ -90,7 +81,7 @@ router.get("/api/watchlist", requireAuth, async (req: Request, res: Response) =>
 });
 
 /** POST /api/watchlist  { contentId, contentType, title, posterUrl } */
-router.post("/api/watchlist", requireAuth, async (req: Request, res: Response) => {
+router.post("/api/watchlist", requireAuth, async (req: any, res: any) => {
   try {
     await ensureTable();
     const contentId = String(req.body?.contentId ?? req.body?.id ?? "").trim();
@@ -117,7 +108,7 @@ router.post("/api/watchlist", requireAuth, async (req: Request, res: Response) =
 });
 
 /** DELETE /api/watchlist/:contentType/:contentId */
-router.delete("/api/watchlist/:contentType/:contentId", requireAuth, async (req: Request, res: Response) => {
+router.delete("/api/watchlist/:contentType/:contentId", requireAuth, async (req: any, res: any) => {
   try {
     await ensureTable();
     const mod = await getDb();
@@ -134,7 +125,7 @@ router.delete("/api/watchlist/:contentType/:contentId", requireAuth, async (req:
 });
 
 /** GET /api/watchlist/check?contentId=&contentType= */
-router.get("/api/watchlist/check", requireAuth, async (req: Request, res: Response) => {
+router.get("/api/watchlist/check", requireAuth, async (req: any, res: any) => {
   try {
     await ensureTable();
     const mod = await getDb();
