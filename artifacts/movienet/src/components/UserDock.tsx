@@ -1,81 +1,95 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
+import { useAuth, useUser } from "@clerk/react";
 import { Link, useLocation } from "wouter";
-import { useUser, useClerk, useAuth } from "@clerk/react";
 import {
   Bookmark,
   History,
   Bell,
   Settings,
-  Crown,
   User,
   X,
-  Sun,
-  Moon,
-  LogOut,
-  ChevronRight,
-  Camera,
+  Trash2,
+  ExternalLink,
+  Shield,
 } from "lucide-react";
 
 type Tab = "menu" | "watchlist" | "recent" | "notifications" | "settings" | null;
 
 type ListItem = {
-  id: string;
+  id?: number | string;
+  contentId: string;
+  contentType: string;
   title: string;
-  poster?: string;
-  type?: string;
-  href?: string;
-  at?: number;
+  posterUrl?: string | null;
 };
 
-const WL_KEY = "mn_watchlist";
-const RECENT_KEY = "mn_recent_streams";
-const THEME_KEY = "mn_theme";
+type ReminderItem = {
+  id: number;
+  contentId: string;
+  contentType: string;
+  title: string;
+  releaseDate?: string;
+  released?: boolean;
+  notified?: boolean;
+};
 
-function loadList(key: string): ListItem[] {
+const THEME_KEY = "mn_theme";
+const RECENT_KEY = "mn_recent";
+const glass =
+  "border border-white/10 shadow-2xl backdrop-blur-xl";
+const glassPill = "rounded-2xl border border-white/10 bg-white/5";
+
+function readRecent(): ListItem[] {
   try {
-    return JSON.parse(localStorage.getItem(key) || "[]");
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(raw) ? raw.slice(0, 40) : [];
   } catch {
     return [];
   }
 }
 
-export function trackRecentStream(item: ListItem) {
-  try {
-    const prev = loadList(RECENT_KEY).filter((x) => x.id !== item.id);
-    localStorage.setItem(
-      RECENT_KEY,
-      JSON.stringify([{ ...item, at: Date.now() }, ...prev].slice(0, 40))
-    );
-  } catch {
-    /* */
-  }
+function detailPath(type: string, id: string) {
+  const t = (type || "movie").toLowerCase();
+  if (t === "series" || t === "tv") return `/title/tv/${id}`;
+  if (t === "anime") return `/title/anime/${id}`;
+  return `/title/movie/${id}`;
 }
 
-export function toggleWatchlist(item: ListItem): boolean {
-  const prev = loadList(WL_KEY);
-  const exists = prev.some((x) => x.id === item.id);
-  const next = exists
-    ? prev.filter((x) => x.id !== item.id)
-    : [{ ...item, at: Date.now() }, ...prev];
-  localStorage.setItem(WL_KEY, JSON.stringify(next.slice(0, 100)));
-  return !exists;
+function BadgePill({ badge, label }: { badge?: string | null; label?: string | null }) {
+  if (!badge) return null;
+  const styles: Record<string, string> = {
+    ceo: "bg-gradient-to-r from-amber-500 to-orange-500 text-black",
+    admin: "bg-violet-600 text-white",
+    mod: "bg-sky-600 text-white",
+    vip: "bg-fuchsia-600 text-white",
+  };
+  const cls = styles[badge] || "bg-zinc-600 text-white";
+  return (
+    <span
+      className={`inline-flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-md ${cls}`}
+    >
+      <Shield className="w-2.5 h-2.5" />
+      {label || badge}
+    </span>
+  );
 }
-
-/** Shared liquid-glass surface */
-const glass =
-  "bg-zinc-800/80 backdrop-blur-2xl border border-white/15 shadow-[0_12px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]";
-const glassPill =
-  "rounded-2xl bg-zinc-700/50 backdrop-blur-md border border-white/10 shadow-inner hover:bg-zinc-600/50 hover:border-white/20 transition-colors";
 
 export function UserDock() {
-  const { isSignedIn, isLoaded } = useAuth();
+  const { isLoaded, isSignedIn, getToken, openUserProfile, signOut } = useAuth() as any;
   const { user } = useUser();
-  const { signOut, openUserProfile } = useClerk();
   const [loc] = useLocation();
   const [tab, setTab] = useState<Tab>(null);
   const [watchlist, setWatchlist] = useState<ListItem[]>([]);
-  const [recent, setRecent] = useState<ListItem[]>([]);
-  const [announcements, setAnnouncements] = useState<{ id: number; title: string; body: string }[]>([]);
+  const [recent, setRecent] = useState<ListItem[]>(() => readRecent());
+  const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [alertBadge, setAlertBadge] = useState(0);
+  const [announcements, setAnnouncements] = useState<{ id: number; title: string; body: string }[]>(
+    []
+  );
+  const [myBadge, setMyBadge] = useState<{ badge: string | null; label: string | null }>({
+    badge: null,
+    label: null,
+  });
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     try {
       return (localStorage.getItem(THEME_KEY) as "dark" | "light") || "dark";
@@ -84,88 +98,136 @@ export function UserDock() {
     }
   });
 
-  useEffect(() => {
-    document.documentElement.classList.toggle("light", theme === "light");
-    document.documentElement.classList.toggle("dark", theme === "dark");
+  const authFetch = useCallback(
+    async (url: string, init?: RequestInit) => {
+      const token = await getToken?.();
+      return fetch(url, {
+        ...init,
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(init?.headers || {}),
+        },
+      });
+    },
+    [getToken]
+  );
+
+  const loadWatchlist = useCallback(async () => {
+    if (!isSignedIn) return;
     try {
-      localStorage.setItem(THEME_KEY, theme);
+      const r = await authFetch("/api/watchlist");
+      const d = await r.json().catch(() => ({}));
+      setWatchlist(Array.isArray(d?.items) ? d.items : []);
     } catch {
       /* */
     }
+  }, [authFetch, isSignedIn]);
+
+  const loadReminders = useCallback(async () => {
+    if (!isSignedIn) return;
+    try {
+      const r = await authFetch("/api/reminders");
+      const d = await r.json().catch(() => ({}));
+      setReminders(Array.isArray(d?.items) ? d.items : []);
+      setAlertBadge(Number(d?.badgeCount || 0));
+    } catch {
+      /* */
+    }
+  }, [authFetch, isSignedIn]);
+
+  const loadBadge = useCallback(async () => {
+    if (!isSignedIn) return;
+    try {
+      const r = await authFetch("/api/me/badge");
+      const d = await r.json().catch(() => ({}));
+      setMyBadge({ badge: d?.badge || null, label: d?.label || null });
+    } catch {
+      /* */
+    }
+  }, [authFetch, isSignedIn]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+      document.documentElement.classList.toggle("light", theme === "light");
+    } catch {}
   }, [theme]);
 
   useEffect(() => {
-    if (!tab) return;
-    setWatchlist(loadList(WL_KEY));
-    setRecent(loadList(RECENT_KEY));
+    if (!isSignedIn) return;
+    loadWatchlist();
+    loadReminders();
+    loadBadge();
+  }, [isSignedIn, loadWatchlist, loadReminders, loadBadge]);
+
+  useEffect(() => {
+    setRecent(readRecent());
+  }, [loc]);
+
+  useEffect(() => {
+    if (tab === "watchlist") loadWatchlist();
     if (tab === "notifications") {
-      // Site announcements
-      fetch("/api/announcements")
+      loadReminders();
+      fetch("/api/announcements", { cache: "no-store" })
         .then((r) => r.json())
         .then((data) => {
-          const list = Array.isArray(data)
+          const anns = Array.isArray(data)
             ? data
             : Array.isArray(data?.announcements)
               ? data.announcements
               : [];
-          const anns = list.filter((a: any) => a?.active !== false);
-          // Merge local movie/anime reminders so "Remind Me" results show up here
-          let locals: { id: number; title: string; body: string }[] = [];
-          try {
-            const raw = JSON.parse(localStorage.getItem("mn_reminders") || "[]");
-            locals = (Array.isArray(raw) ? raw : []).slice(0, 20).map((r: any, i: number) => ({
-              id: 900000 + i,
-              title: `Reminder: ${r.contentTitle || r.title || "Upcoming"}`,
-              body: r.releaseDate
-                ? `Drops around ${String(r.releaseDate).slice(0, 10)}`
-                : "Saved from Drop Calendar",
-            }));
-          } catch {
-            /* */
-          }
-          setAnnouncements([...anns, ...locals]);
+          setAnnouncements(anns);
         })
-        .catch(() => {
-          try {
-            const raw = JSON.parse(localStorage.getItem("mn_reminders") || "[]");
-            setAnnouncements(
-              (Array.isArray(raw) ? raw : []).slice(0, 20).map((r: any, i: number) => ({
-                id: 900000 + i,
-                title: `Reminder: ${r.contentTitle || r.title || "Upcoming"}`,
-                body: r.releaseDate
-                  ? `Drops around ${String(r.releaseDate).slice(0, 10)}`
-                  : "Saved from Drop Calendar",
-              }))
-            );
-          } catch {
-            setAnnouncements([]);
-          }
-        });
+        .catch(() => setAnnouncements([]));
     }
-  }, [tab, loc]);
+    if (tab === "menu") loadBadge();
+  }, [tab, loadWatchlist, loadReminders, loadBadge]);
+
+  async function removeFromList(item: ListItem) {
+    try {
+      await authFetch(
+        `/api/watchlist/${encodeURIComponent(item.contentType)}/${encodeURIComponent(item.contentId)}`,
+        { method: "DELETE" }
+      );
+      setWatchlist((w) =>
+        w.filter(
+          (x) => !(x.contentId === item.contentId && x.contentType === item.contentType)
+        )
+      );
+    } catch {
+      /* */
+    }
+  }
+
+  async function removeReminder(id: number) {
+    try {
+      await authFetch(`/api/reminders/${id}`, { method: "DELETE" });
+      setReminders((r) => r.filter((x) => x.id !== id));
+      setAlertBadge((n) => Math.max(0, n - 1));
+    } catch {
+      /* */
+    }
+  }
 
   if (!isLoaded || !isSignedIn) return null;
 
   const nav = [
     { id: "watchlist" as const, Icon: Bookmark, label: "List" },
     { id: "recent" as const, Icon: History, label: "Recent" },
-    { id: "notifications" as const, Icon: Bell, label: "Alerts" },
+    { id: "notifications" as const, Icon: Bell, label: "Alerts", badge: alertBadge },
     { id: "settings" as const, Icon: Settings, label: "Settings" },
     { id: "menu" as const, Icon: User, label: "You" },
   ];
 
   return (
     <>
-      {/* Floating ash glass pill — clear of content */}
       <div className="fixed bottom-4 inset-x-0 z-50 flex justify-center pointer-events-none px-4">
         <nav
-          className={
-            "pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1.5 max-w-sm w-full " +
-            glass
-          }
+          className={"pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1.5 max-w-sm w-full " + glass}
           style={{ background: "rgba(39, 39, 42, 0.92)" }}
         >
-          {nav.map(({ id, Icon, label }) => {
+          {nav.map(({ id, Icon, label, badge }) => {
             const on = tab === id;
             return (
               <button
@@ -173,7 +235,7 @@ export function UserDock() {
                 type="button"
                 onClick={() => setTab(on ? null : id)}
                 className={
-                  "flex-1 flex flex-col items-center gap-0.5 rounded-full py-2.5 text-[10px] font-medium transition-all " +
+                  "relative flex-1 flex flex-col items-center gap-0.5 rounded-full py-2.5 text-[10px] font-medium transition-all " +
                   (on
                     ? "bg-violet-600 text-white shadow-lg shadow-violet-900/40"
                     : "text-zinc-300 hover:text-white hover:bg-white/10")
@@ -181,6 +243,11 @@ export function UserDock() {
               >
                 <Icon className="w-[18px] h-[18px]" strokeWidth={on ? 2.5 : 2} />
                 {label}
+                {!!badge && badge > 0 && (
+                  <span className="absolute top-1 right-1/4 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-[9px] font-bold flex items-center justify-center">
+                    {badge > 9 ? "9+" : badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -231,10 +298,13 @@ export function UserDock() {
                     alt=""
                     className="w-14 h-14 rounded-full border-2 border-white/20 object-cover"
                   />
-                  <div className="min-w-0">
-                    <p className="font-semibold text-white truncate">
-                      {user?.fullName || user?.username || "User"}
-                    </p>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="font-semibold text-white truncate">
+                        {user?.fullName || user?.username || "User"}
+                      </p>
+                      <BadgePill badge={myBadge.badge} label={myBadge.label} />
+                    </div>
                     <p className="text-xs text-zinc-400 truncate">
                       {user?.primaryEmailAddress?.emailAddress}
                     </p>
@@ -242,28 +312,17 @@ export function UserDock() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => openUserProfile()}
-                  className={`w-full flex items-center justify-between px-4 py-3.5 text-sm text-white ${glassPill}`}
+                  onClick={() => openUserProfile?.()}
+                  className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium text-white bg-violet-600 hover:bg-violet-500`}
                 >
-                  <span className="flex items-center gap-2">
-                    <Camera className="w-4 h-4 text-zinc-400" />
-                    Update profile & photo
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-zinc-500" />
+                  Manage account
                 </button>
-                <Link
-                  href="/subscription"
-                  onClick={() => setTab(null)}
-                  className={`w-full flex items-center gap-2 px-4 py-3.5 text-sm text-amber-100 ${glassPill}`}
-                >
-                  <Crown className="w-4 h-4 text-amber-400" /> Subscription
-                </Link>
                 <button
                   type="button"
-                  onClick={() => signOut()}
-                  className={`w-full flex items-center gap-2 px-4 py-3.5 text-sm text-red-300 ${glassPill}`}
+                  onClick={() => signOut?.()}
+                  className="w-full py-2.5 rounded-xl text-sm text-zinc-300 border border-white/10 hover:bg-white/5"
                 >
-                  <LogOut className="w-4 h-4" /> Sign out
+                  Sign out
                 </button>
               </div>
             )}
@@ -271,87 +330,141 @@ export function UserDock() {
             {(tab === "watchlist" || tab === "recent") && (
               <div className="space-y-2">
                 {(tab === "watchlist" ? watchlist : recent).length === 0 && (
-                  <p className={`text-zinc-400 text-sm text-center py-8 ${glassPill}`}>
-                    Nothing here yet.
+                  <p className="text-sm text-zinc-500 text-center py-8">
+                    {tab === "watchlist"
+                      ? "Nothing saved yet — use Add to list on any title."
+                      : "No recent titles."}
                   </p>
                 )}
                 {(tab === "watchlist" ? watchlist : recent).map((item) => (
-                  <Link
-                    key={item.id + String(item.at || "")}
-                    href={item.href || "/"}
-                    onClick={() => setTab(null)}
-                    className={`flex gap-3 p-2 ${glassPill}`}
+                  <div
+                    key={`${item.contentType}-${item.contentId}`}
+                    className={`flex items-center gap-3 p-2 ${glassPill}`}
                   >
-                    {item.poster ? (
+                    {item.posterUrl ? (
                       <img
-                        src={item.poster}
+                        src={item.posterUrl}
                         alt=""
-                        className="w-12 h-16 object-cover rounded-xl"
+                        className="w-10 h-14 rounded object-cover bg-zinc-800"
                       />
                     ) : (
-                      <div className="w-12 h-16 rounded-xl bg-zinc-900" />
+                      <div className="w-10 h-14 rounded bg-zinc-800" />
                     )}
-                    <div className="min-w-0 self-center">
-                      <p className="text-sm font-medium text-white truncate">{item.title}</p>
-                      <p className="text-[10px] text-zinc-500 uppercase">{item.type || ""}</p>
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        href={detailPath(item.contentType, item.contentId)}
+                        onClick={() => setTab(null)}
+                        className="text-sm font-medium text-white hover:text-violet-300 truncate block"
+                      >
+                        {item.title}
+                      </Link>
+                      <p className="text-[10px] text-zinc-500 uppercase">{item.contentType}</p>
                     </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-
-            {tab === "notifications" && (
-              <div className="space-y-2">
-                {announcements.length === 0 && (
-                  <p className={`text-zinc-400 text-sm text-center py-6 ${glassPill}`}>
-                    No announcements right now.
-                  </p>
-                )}
-                {announcements.map((a) => (
-                  <div key={a.id} className={`p-4 text-left ${glassPill}`}>
-                    <p className="text-sm font-semibold text-white">{a.title}</p>
-                    <p className="text-xs text-zinc-400 mt-1 whitespace-pre-wrap">{a.body}</p>
+                    <Link
+                      href={detailPath(item.contentType, item.contentId)}
+                      onClick={() => setTab(null)}
+                      className="p-2 rounded-full hover:bg-white/10 text-zinc-300"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </Link>
+                    {tab === "watchlist" && (
+                      <button
+                        type="button"
+                        title="Remove"
+                        onClick={() => removeFromList(item)}
+                        className="p-2 rounded-full hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
             )}
 
+            {tab === "notifications" && (
+              <div className="space-y-4">
+                <div>
+                  <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide mb-2">
+                    Site announcements
+                  </p>
+                  {announcements.length === 0 && (
+                    <p className="text-sm text-zinc-500">No announcements right now.</p>
+                  )}
+                  {announcements.map((a) => (
+                    <div key={a.id} className={`p-3 mb-2 ${glassPill}`}>
+                      <p className="text-sm font-semibold text-white">{a.title}</p>
+                      <p className="text-xs text-zinc-400 mt-1 whitespace-pre-wrap">{a.body}</p>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide mb-2">
+                    Your reminders
+                  </p>
+                  {reminders.length === 0 && (
+                    <p className="text-sm text-zinc-500">No reminders — use Remind Me on upcoming titles.</p>
+                  )}
+                  {reminders.map((r) => (
+                    <div
+                      key={r.id}
+                      className={`flex items-start gap-2 p-3 mb-2 ${glassPill} ${
+                        r.released ? "ring-1 ring-emerald-500/40" : ""
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <Link
+                            href={detailPath(r.contentType, r.contentId)}
+                            onClick={() => setTab(null)}
+                            className="text-sm font-medium text-white hover:text-violet-300"
+                          >
+                            {r.title}
+                          </Link>
+                          {r.released && (
+                            <span className="text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded">
+                              Out now
+                            </span>
+                          )}
+                        </div>
+                        {r.releaseDate && (
+                          <p className="text-[11px] text-zinc-500 mt-0.5">
+                            {r.released ? "Released" : "Expected"} {String(r.releaseDate).slice(0, 10)}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeReminder(r.id)}
+                        className="p-1.5 text-zinc-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {tab === "settings" && (
               <div className="space-y-3">
-                <p className="text-[10px] uppercase tracking-widest text-zinc-500 px-1">Theme</p>
-                <div className="flex gap-2">
+                <div className={`flex items-center justify-between p-3 ${glassPill}`}>
+                  <span className="text-sm text-zinc-200">Theme</span>
                   <button
                     type="button"
-                    onClick={() => setTheme("dark")}
-                    className={
-                      "flex-1 flex items-center justify-center gap-2 py-3.5 text-sm rounded-2xl border transition-all " +
-                      (theme === "dark"
-                        ? "bg-violet-600 border-violet-400/50 text-white shadow-lg"
-                        : glassPill + " text-zinc-300")
-                    }
+                    onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+                    className="text-xs font-medium px-3 py-1.5 rounded-full bg-zinc-700 text-white"
                   >
-                    <Moon className="w-4 h-4" /> Dark
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTheme("light")}
-                    className={
-                      "flex-1 flex items-center justify-center gap-2 py-3.5 text-sm rounded-2xl border transition-all " +
-                      (theme === "light"
-                        ? "bg-violet-600 border-violet-400/50 text-white shadow-lg"
-                        : glassPill + " text-zinc-300")
-                    }
-                  >
-                    <Sun className="w-4 h-4" /> Light
+                    {theme === "dark" ? "Dark" : "Light"}
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openUserProfile()}
-                  className={`w-full px-4 py-3.5 text-sm text-left text-white ${glassPill}`}
+                <Link
+                  href="/contact"
+                  onClick={() => setTab(null)}
+                  className={`block text-center py-2.5 text-sm text-violet-300 ${glassPill}`}
                 >
-                  Manage account (email, password, photo)
-                </button>
+                  Contact / Support page
+                </Link>
               </div>
             )}
           </div>
