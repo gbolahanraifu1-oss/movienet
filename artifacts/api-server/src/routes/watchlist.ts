@@ -1,11 +1,11 @@
-import { Router } from "express";
+import { Router, type Request, type Response, type NextFunction } from "express";
 import { getAuth } from "@clerk/express";
 import { getPool } from "./db";
 
 const router = Router();
 let tableReady = false;
 
-function requireAuth(req: any, res: any, next: any) {
+function requireAuth(req: any, res: Response, next: NextFunction) {
   const auth = getAuth(req);
   if (!auth?.userId) {
     res.status(401).json({ error: "Sign in required" });
@@ -42,7 +42,7 @@ async function ensureTable() {
   tableReady = true;
 }
 
-router.get("/watchlist", requireAuth, async (req: any, res) => {
+router.get("/watchlist", requireAuth, async (req: any, res: Response) => {
   try {
     await ensureTable();
     const p = await getPool();
@@ -68,7 +68,7 @@ router.get("/watchlist", requireAuth, async (req: any, res) => {
   }
 });
 
-router.post("/watchlist", requireAuth, async (req: any, res) => {
+router.post("/watchlist", requireAuth, async (req: any, res: Response) => {
   try {
     await ensureTable();
     const p = await getPool();
@@ -91,7 +91,7 @@ router.post("/watchlist", requireAuth, async (req: any, res) => {
   }
 });
 
-router.delete("/watchlist/:contentType/:contentId", requireAuth, async (req: any, res) => {
+router.delete("/watchlist/:contentType/:contentId", requireAuth, async (req: any, res: Response) => {
   try {
     await ensureTable();
     const p = await getPool();
@@ -106,7 +106,7 @@ router.delete("/watchlist/:contentType/:contentId", requireAuth, async (req: any
   }
 });
 
-router.get("/watchlist/check", requireAuth, async (req: any, res) => {
+router.get("/watchlist/check", requireAuth, async (req: any, res: Response) => {
   try {
     await ensureTable();
     const p = await getPool();
