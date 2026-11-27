@@ -55,7 +55,7 @@ function normType(t: any) {
   return "movie";
 }
 
-router.get("/api/reminders", requireAuth, async (req: any, res) => {
+router.get("/api/reminders", requireAuth, async (req: any, res: any) => {
   try {
     await ensureTable();
     const mod = await getDb();
@@ -92,7 +92,7 @@ router.get("/api/reminders", requireAuth, async (req: any, res) => {
   }
 });
 
-router.post("/api/reminders", requireAuth, async (req: any, res) => {
+router.post("/api/reminders", requireAuth, async (req: any, res: any) => {
   try {
     await ensureTable();
     const contentId = String(req.body?.contentId ?? req.body?.id ?? "").trim();
@@ -119,7 +119,7 @@ router.post("/api/reminders", requireAuth, async (req: any, res) => {
   }
 });
 
-router.delete("/api/reminders/:id", requireAuth, async (req: any, res) => {
+router.delete("/api/reminders/:id", requireAuth, async (req: any, res: any) => {
   try {
     await ensureTable();
     const mod = await getDb();
