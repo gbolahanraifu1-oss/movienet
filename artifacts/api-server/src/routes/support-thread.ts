@@ -28,7 +28,7 @@ async function pool() {
   return (mod as any).pool || (mod as any).db?.$client;
 }
 
-router.get("/api/support/thread", requireAuth, async (req: any, res) => {
+router.get("/api/support/thread", requireAuth, async (req: any, res: any) => {
   try {
     const p = await pool();
     if (!p?.query) return res.json({ messages: [], unread: 0 });
@@ -73,7 +73,7 @@ router.get("/api/support/thread", requireAuth, async (req: any, res) => {
   }
 });
 
-router.post("/api/support/message", requireAuth, async (req: any, res) => {
+router.post("/api/support/message", requireAuth, async (req: any, res: any) => {
   try {
     const body = String(req.body?.message || req.body?.body || "").trim();
     if (body.length < 2) return res.status(400).json({ error: "Message too short" });
