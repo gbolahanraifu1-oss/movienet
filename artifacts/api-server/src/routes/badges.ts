@@ -1,11 +1,11 @@
-import { Router } from "express";
+import { Router, type Request, type Response, type NextFunction } from "express";
 import { getAuth } from "@clerk/express";
 import { getPool, adminIds } from "./db";
 
 const router = Router();
 let tableReady = false;
 
-function requireAuth(req: any, res: any, next: any) {
+function requireAuth(req: any, res: Response, next: NextFunction) {
   const auth = getAuth(req);
   if (!auth?.userId) {
     res.status(401).json({ error: "Unauthorized" });
@@ -15,7 +15,7 @@ function requireAuth(req: any, res: any, next: any) {
   next();
 }
 
-function requireAdmin(req: any, res: any, next: any) {
+function requireAdmin(req: any, res: Response, next: NextFunction) {
   const auth = getAuth(req);
   if (!auth?.userId || !adminIds().has(auth.userId)) {
     res.status(403).json({ error: "Admin only" });
@@ -40,7 +40,7 @@ async function ensureTable() {
   tableReady = true;
 }
 
-router.get("/users/:userId/badge", async (req, res) => {
+router.get("/users/:userId/badge", async (req: Request, res: Response) => {
   try {
     await ensureTable();
     const p = await getPool();
@@ -55,7 +55,7 @@ router.get("/users/:userId/badge", async (req, res) => {
   }
 });
 
-router.get("/me/badge", requireAuth, async (req: any, res) => {
+router.get("/me/badge", requireAuth, async (req: any, res: Response) => {
   try {
     await ensureTable();
     const p = await getPool();
@@ -70,7 +70,7 @@ router.get("/me/badge", requireAuth, async (req: any, res) => {
   }
 });
 
-router.post("/admin/users/:userId/badge", requireAdmin, async (req: any, res) => {
+router.post("/admin/users/:userId/badge", requireAdmin, async (req: any, res: Response) => {
   try {
     await ensureTable();
     const p = await getPool();
