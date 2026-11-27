@@ -41,7 +41,7 @@ function requireAuth(req: any, res: any, next: any) {
 }
 
 /** Public-ish: badge for a user (or self) */
-router.get("/api/users/:userId/badge", async (req, res) => {
+router.get("/api/users/:userId/badge", async (req: any, res: any) => {
   try {
     await ensureTable();
     const mod = await getDb();
@@ -57,7 +57,7 @@ router.get("/api/users/:userId/badge", async (req, res) => {
   }
 });
 
-router.get("/api/me/badge", requireAuth, async (req: any, res) => {
+router.get("/api/me/badge", requireAuth, async (req: any, res: any) => {
   try {
     await ensureTable();
     const mod = await getDb();
@@ -74,7 +74,7 @@ router.get("/api/me/badge", requireAuth, async (req: any, res) => {
 });
 
 /** Admin: set badge  POST { badge, label }  badge: ceo|admin|mod|vip|"" */
-router.post("/api/admin/users/:userId/badge", requireAuth, async (req: any, res) => {
+router.post("/api/admin/users/:userId/badge", requireAuth, async (req: any, res: any) => {
   try {
     // Trust requireAdmin middleware if mounted behind it; else check env ADMIN_IDS
     const admins = String(process.env.ADMIN_USER_IDS || process.env.ADMIN_IDS || "")
