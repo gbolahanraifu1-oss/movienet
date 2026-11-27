@@ -2,13 +2,13 @@
  * Lightweight support thread for floating bubble.
  * Aligns with support_tickets / support_messages from support.ts
  */
-import { Router, type Request, type Response, type NextFunction } from "express";
+import { Router } from "express";
 import { getAuth } from "@clerk/express";
 import { getPool } from "./db";
 
 const router = Router();
 
-function requireAuth(req: any, res: Response, next: NextFunction) {
+function requireAuth(req: any, res: any, next: any) {
   const auth = getAuth(req);
   if (!auth?.userId) {
     res.status(401).json({ error: "Sign in required" });
@@ -18,7 +18,7 @@ function requireAuth(req: any, res: Response, next: NextFunction) {
   next();
 }
 
-router.get("/support/thread", requireAuth, async (req: any, res: Response) => {
+router.get("/support/thread", requireAuth, async (req: any, res: any) => {
   try {
     const p = await getPool();
     if (!p) return res.json({ messages: [], unread: 0, ticketId: null });
@@ -61,7 +61,7 @@ router.get("/support/thread", requireAuth, async (req: any, res: Response) => {
   }
 });
 
-router.post("/support/message", requireAuth, async (req: any, res: Response) => {
+router.post("/support/message", requireAuth, async (req: any, res: any) => {
   try {
     const body = String(req.body?.message || req.body?.body || "").trim();
     if (body.length < 2) return res.status(400).json({ error: "Message too short" });
