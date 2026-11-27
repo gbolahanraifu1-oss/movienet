@@ -13,11 +13,10 @@ import { Show } from "@clerk/react";
 import { useToast } from "@/hooks/use-toast";
 import { WatchlistButton } from "@/components/WatchlistButton";
 
-
 export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', id: string }) {
   const { toast } = useToast();
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
-  
+
   // Conditionally fetch based on type — series uses /api/series/:id (NOT anime)
   const { data: movieData, isLoading: movieLoading } = useGetMovie(id, { query: { enabled: type === 'movie', queryKey: getGetMovieQueryKey(id) } });
   const { data: animeData, isLoading: animeLoading } = useGetAnime(id, { query: { enabled: type === 'anime', queryKey: getGetAnimeQueryKey(id) } });
@@ -149,7 +148,7 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
 
       <div className="container mx-auto px-4 -mt-32 md:-mt-64 relative z-10 max-w-7xl">
         <div className="flex flex-col md:flex-row gap-8 lg:gap-12">
-          
+
           {/* Poster Sidebar */}
           <div className="w-48 md:w-72 shrink-0 flex flex-col gap-6">
             <div className="aspect-[2/3] rounded-xl overflow-hidden shadow-2xl border border-white/10 bg-zinc-900">
@@ -163,27 +162,27 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
             {/* Action Buttons */}
             <div className="flex flex-col gap-3">
               {data.isReleased ? (
-                <Button asChild className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 text-lg shadow-lg shadow-primary/20">
-                  <Link href={`/watch?${new URLSearchParams({
-                    type: scraperSource,
-                    source: scraperSource,
-                    id: String(id),
-                    title: data.title || "",
-                    ...(isTv ? { season: "1", episode: "1" } : {}),
-                    back: `/title/${type}/${id}`,
-                  }).toString()}`}>
-                    <Play className="w-5 h-5 mr-2 fill-current" /> Watch Now
-                  </Link>
-                </Button>
+                <>
+                  <Button asChild className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 text-lg shadow-lg shadow-primary/20">
+                    <Link href={`/watch?${new URLSearchParams({
+                      type: scraperSource,
+                      source: scraperSource,
+                      id: String(id),
+                      title: data.title || "",
+                      ...(isTv ? { season: "1", episode: "1" } : {}),
+                      back: `/title/${type}/${id}`,
+                    }).toString()}`}>
+                      <Play className="w-5 h-5 mr-2 fill-current" /> Watch Now
+                    </Link>
+                  </Button>
 
-            <WatchlistButton
-  contentId={id}
-  contentType={type} // movie | series | anime
-  title={title}
-  posterUrl={poster}
-/>
-
-      
+                  <WatchlistButton
+                    contentId={String(id)}
+                    contentType={type}
+                    title={data.title ?? ""}
+                    posterUrl={data.posterUrl ?? undefined}
+                  />
+                </>
               ) : (
                 <Show when="signed-in" fallback={<Button disabled className="w-full h-12 bg-zinc-800 text-zinc-400">Sign in to set reminder</Button>}>
                   <Button 
@@ -191,7 +190,6 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
                     disabled={createReminder.isPending}
                     className="w-full bg-white text-black hover:bg-zinc-200 font-bold h-12 text-lg shadow-lg shadow-white/10"
                   >
-
                     <Bell className="w-5 h-5 mr-2" /> Remind Me
                   </Button>
                 </Show>
@@ -465,4 +463,3 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
     </div>
   );
 }
-
