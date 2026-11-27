@@ -11,6 +11,8 @@ import { AdSlot } from "../components/AdSlot";
 import { format } from "date-fns";
 import { Show } from "@clerk/react";
 import { useToast } from "@/hooks/use-toast";
+import { WatchlistButton } from "@/components/WatchlistButton";
+
 
 export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', id: string }) {
   const { toast } = useToast();
