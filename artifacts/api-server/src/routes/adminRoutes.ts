@@ -84,9 +84,15 @@ async function getPool() {
   const url = process.env.DATABASE_URL;
   if (!url) return null;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { Pool } = require("pg");
-    pool = new Pool({ connectionString: url, ssl: url.includes("localhost") ? false : { rejectUnauthorized: false } });
+    const { createRequire } = await import("node:module");
+    const req = createRequire(import.meta.url);
+    const pg = req("pg") as { Pool: new (c: object) => any; default?: { Pool: new (c: object) => any } };
+    const Pool = pg.Pool || pg.default?.Pool;
+    if (!Pool) throw new Error("pg.Pool missing");
+    pool = new Pool({
+      connectionString: url,
+      ssl: String(url).includes("localhost") ? false : { rejectUnauthorized: false },
+    });
     return pool;
   } catch (e: any) {
     console.warn("[admin] pg unavailable:", e?.message);
@@ -242,50 +248,18 @@ function vpsSecret() {
   return process.env.API_SECRET || process.env.VPS_SECRET || process.env.MOVIE_API_SECRET || "";
 }
 
-async function vpsFetch(pathAndQuery: string, type?: string, timeoutMs = 8000) {
-  const fetchFn = (globalThis as any).fetch as (
-    input: string,
-    init?: any
-  ) => Promise<any>;
-  const base = vpsBaseFor(type);
-  const url = `${base}${pathAndQuery}`;
-  const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = ac
-    ? setTimeout(() => {
-        try {
-          ac.abort();
-        } catch {}
-      }, timeoutMs)
-    : null;
+async function vpsFetch(pathAndQuery: string, type?: string) {
+  const fetchFn = (globalThis as any).fetch as (input: string, init?: any) => Promise<any>;
+  const url = `${vpsBaseFor(type)}${pathAndQuery}`;
+  const r = await fetchFn(url, { headers: { Accept: "application/json" } });
+  const text = await r.text();
+  let data: any = null;
   try {
-    const r = await fetchFn(url, {
-      headers: { Accept: "application/json" },
-      signal: ac?.signal,
-    });
-    const text = await r.text();
-    let data: any = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = { raw: String(text).slice(0, 400) };
-    }
-    return { ok: r.ok, status: r.status, data, base, url };
-  } catch (e: any) {
-    const aborted = e?.name === "AbortError" || /aborted/i.test(String(e?.message || e));
-    return {
-      ok: false,
-      status: aborted ? 504 : 0,
-      data: {
-        error: aborted
-          ? `timeout after ${timeoutMs}ms`
-          : e?.message || "fetch failed",
-      },
-      base,
-      url,
-    };
-  } finally {
-    if (timer) clearTimeout(timer);
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { raw: text };
   }
+  return { ok: r.ok, status: r.status, data, base: vpsBaseFor(type) };
 }
 
 /* ---------- Routes ---------- */
@@ -388,9 +362,9 @@ router.delete("/admin/announcements/:id", requireAdmin, async (req: any, res: an
 /** Crawler: start by category */
 router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => {
   try {
-    let type = String(req.body?.type || "movie").toLowerCase();
+    let type = String(req.body?.type || "movie").toLowerCase(); // movie | tv | anime
     if (type === "series") type = "tv";
-    const all = type === "all" || type === "*";
+    // Main must not host series/anime crawl when split servers are configured
     let pages = Number(req.body?.pages);
     if (!Number.isFinite(pages) || pages < 0) pages = 3;
     let startPage = Number(req.body?.startPage ?? req.body?.start ?? 1);
@@ -400,62 +374,16 @@ router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => 
       res.status(500).json({ error: "API_SECRET / VPS_SECRET not configured on api-server" });
       return;
     }
-
-    const types = all ? (["movie", "tv", "anime"] as const) : [type];
-    const results: any[] = [];
-    for (const t0 of types) {
-      try {
-        const q =
-          `/admin/crawl?secret=${encodeURIComponent(secret)}` +
-          `&type=${encodeURIComponent(t0)}` +
-          `&pages=${encodeURIComponent(String(pages))}` +
-          `&startPage=${encodeURIComponent(String(startPage))}`;
-        const r = await vpsFetch(q, t0);
-        results.push({
-          type: t0,
-          routedTo: r.base,
-          ok: r.ok,
-          status: r.status,
-          data: r.data,
-        });
-      } catch (e: any) {
-        results.push({ type: t0, ok: false, error: e.message });
-      }
-    }
-
-    // Single start → same shape as the working split zip
-    if (!all) {
-      const one = results[0];
-      if (!one) {
-        res.status(500).json({ error: "No result" });
-        return;
-      }
-      if (one.ok) {
-        res.json({
-          success: true,
-          ...(one.data && typeof one.data === "object" ? one.data : {}),
-          routedTo: one.routedTo,
-          type: one.type,
-        });
-      } else {
-        const errMsg =
-          one.data?.message ||
-          one.data?.error ||
-          one.error ||
-          "VPS error";
-        res.status(one.status || 502).json({
-          error: errMsg,
-          message: errMsg,
-          routedTo: one.routedTo,
-          data: one.data,
-        });
-      }
-      return;
-    }
-
-    res.status(results.some((x) => x.ok) ? 200 : 502).json({
-      success: results.some((x) => x.ok),
-      results,
+    const q =
+      `/admin/crawl?secret=${encodeURIComponent(secret)}` +
+      `&type=${encodeURIComponent(type)}` +
+      `&pages=${encodeURIComponent(String(pages))}` +
+      `&startPage=${encodeURIComponent(String(startPage))}`;
+    const { ok, status, data, base } = await vpsFetch(q, type);
+    res.status(ok ? 200 : status || 502).json({
+      ...(data || { error: "VPS error" }),
+      routedTo: base,
+      type,
     });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
@@ -464,25 +392,28 @@ router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => 
 
 router.post("/admin/crawler/stop", requireAdmin, async (req: any, res: any) => {
   try {
-    let type = String(req.body?.type || req.query?.type || "all").toLowerCase();
+    let type = String(req.body?.type || req.query?.type || "").toLowerCase();
     if (type === "series") type = "tv";
     const secret = vpsSecret();
     const q = `/admin/crawl-stop?secret=${encodeURIComponent(secret)}`;
-    const types =
-      type === "all" || type === "*" || !type
-        ? ["movie", "tv", "anime"]
-        : [type];
-    const seen = new Set<string>();
+    // If type given → that box only; else stop movie + series + anime if configured
+    const targets: string[] = type
+      ? [type]
+      : ["movie", "tv", "anime"].filter((t) => {
+          try {
+            vpsBaseFor(t);
+            return true;
+          } catch {
+            return t === "movie";
+          }
+        });
     const results: any[] = [];
-    for (const t0 of types) {
+    for (const t of targets) {
       try {
-        const base = vpsBaseFor(t0);
-        if (seen.has(base)) continue;
-        seen.add(base);
-        const r = await vpsFetch(q, t0);
-        results.push({ type: t0, routedTo: base, ok: r.ok, data: r.data });
+        const r = await vpsFetch(q, t);
+        results.push({ type: t, routedTo: r.base, ok: r.ok, data: r.data });
       } catch (e: any) {
-        results.push({ type: t0, ok: false, error: e.message });
+        results.push({ type: t, ok: false, error: e.message });
       }
     }
     res.json({ success: true, results });
@@ -491,79 +422,19 @@ router.post("/admin/crawler/stop", requireAdmin, async (req: any, res: any) => {
   }
 });
 
-router.get("/admin/crawler/status", requireAdmin, async (_req: any, res: any) => {
+router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => {
   try {
+    let type = String(req.query?.type || "movie").toLowerCase();
+    if (type === "series") type = "tv";
     const secret = vpsSecret();
-    const q = `/admin/crawl-status?secret=${encodeURIComponent(secret)}`;
-    const types = ["movie", "tv", "anime"] as const;
-    const endpoints: Record<string, any> = {};
-    const totalsByType: Record<string, number> = {};
-    let totalEntries = 0;
-    let anyRunning = false;
-    const countedBases = new Set<string>();
-
-    // Parallel + 6s each so Vercel never 504s the whole status call
-    await Promise.all(
-      types.map(async (t0) => {
-        try {
-          const r = await vpsFetch(q, t0, 6000);
-          const d = r.data || {};
-          const c = d.crawler || {};
-          const running = !!(c.running || c.isCrawling);
-          if (running) anyRunning = true;
-          const by = d.cacheByType || c.cacheByType || {};
-          if (r.base && !countedBases.has(r.base)) {
-            countedBases.add(r.base);
-            for (const [k, v] of Object.entries(by)) {
-              totalsByType[k] = (totalsByType[k] || 0) + (Number(v) || 0);
-            }
-            totalEntries += Number(d.entries ?? c.cacheEntries ?? 0) || 0;
-          }
-          endpoints[t0] = {
-            ok: r.ok,
-            routedTo: r.base || null,
-            running,
-            crawler: c,
-            entries: Number(d.entries ?? c.cacheEntries ?? 0) || 0,
-            cacheByType: by,
-            error: r.ok ? null : d?.error || d?.message || `HTTP ${r.status}`,
-          };
-        } catch (e: any) {
-          let base: string | null = null;
-          try {
-            base = vpsBaseFor(t0);
-          } catch {
-            base = null;
-          }
-          endpoints[t0] = {
-            ok: false,
-            routedTo: base,
-            running: false,
-            crawler: {},
-            entries: 0,
-            cacheByType: {},
-            error: e.message,
-          };
-        }
-      })
+    const { ok, status, data, base } = await vpsFetch(
+      `/admin/crawl-status?secret=${encodeURIComponent(secret)}`,
+      type
     );
-
-    const primary =
-      endpoints.tv?.running
-        ? endpoints.tv
-        : endpoints.anime?.running
-          ? endpoints.anime
-          : endpoints.movie || Object.values(endpoints)[0];
-
-    res.json({
-      success: true,
-      anyRunning,
-      totalEntries,
-      cacheByType: totalsByType,
-      endpoints,
-      crawler: primary?.crawler || {},
-      entries: totalEntries,
-      routedTo: primary?.routedTo,
+    res.status(ok ? 200 : status || 502).json({
+      ...(data || { error: "VPS error" }),
+      routedTo: base,
+      type,
     });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
