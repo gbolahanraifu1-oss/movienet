@@ -101,7 +101,7 @@ export function AnnouncementBanner() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="relative w-full max-w-md rounded-2xl border border-amber-500/30 bg-zinc-950 px-5 py-6 shadow-2xl">
+          <div className="relative w-full max-w-sm rounded-2xl border border-amber-500/30 bg-zinc-950 px-6 py-7 shadow-2xl text-center">
             <button
               type="button"
               aria-label="Dismiss"
@@ -110,23 +110,21 @@ export function AnnouncementBanner() {
             >
               <X className="w-4 h-4" />
             </button>
-            <div className="flex items-start gap-3">
-              <div className="rounded-xl bg-amber-500/15 p-3 text-amber-400 shrink-0">
-                <Megaphone className="w-5 h-5" />
-              </div>
-              <div className="min-w-0 pt-1">
-                <p className="text-base font-semibold text-white">{a.title}</p>
-                <p className="text-sm text-zinc-300 mt-2 whitespace-pre-wrap leading-relaxed">
-                  {a.body}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => dismiss(a.id)}
-                  className="mt-4 w-full rounded-xl bg-primary text-white text-sm font-semibold py-2.5 hover:opacity-90"
-                >
-                  Got it
-                </button>
-              </div>
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+              <Megaphone className="w-6 h-6" />
+            </div>
+            <p className="text-base font-semibold text-white">{a.title}</p>
+            <p className="text-sm text-zinc-300 mt-2 whitespace-pre-wrap leading-relaxed">
+              {a.body}
+            </p>
+            <div className="mt-5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => dismiss(a.id)}
+                className="min-w-[140px] rounded-xl bg-primary px-6 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+              >
+                Got it
+              </button>
             </div>
           </div>
         </div>
