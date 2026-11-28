@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { getAuth } from "@clerk/express";
-import { getPool, adminIds } from "./db";
+import { getPool, adminIds } from "./db.js";
 
 const router = Router();
 let tableReady = false;
