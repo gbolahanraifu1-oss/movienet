@@ -275,6 +275,43 @@ router.get("/admin/users", requireAdmin, async (req: any, res: any) => {
     const offset = Number(req.query.offset) || 0;
     const data = await clerkFetch(`/users?limit=${limit}&offset=${offset}`);
     const list = Array.isArray(data) ? data : data?.data || [];
+
+    const badgeMap: Record<string, { badge: string; label: string }> = {};
+    try {
+      const { createRequire } = await import("node:module");
+      const require = createRequire(import.meta.url);
+      const pg = require("pg");
+      const Pool = pg.Pool || pg.default?.Pool;
+      const url = process.env.DATABASE_URL;
+      if (url && Pool) {
+        const pool = new Pool({
+          connectionString: url,
+          ssl: String(url).includes("localhost") ? false : { rejectUnauthorized: false },
+        });
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS user_badges (
+            user_id TEXT PRIMARY KEY,
+            badge TEXT NOT NULL,
+            label TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        const ids = list.map((u: any) => u.id).filter(Boolean);
+        if (ids.length) {
+          const r = await pool.query(
+            `SELECT user_id, badge, label FROM user_badges WHERE user_id = ANY($1)`,
+            [ids]
+          );
+          for (const row of r.rows || []) {
+            badgeMap[row.user_id] = { badge: row.badge, label: row.label };
+          }
+        }
+        await pool.end().catch(() => {});
+      }
+    } catch (e: any) {
+      console.warn("[admin/users] badge merge skipped:", e?.message || e);
+    }
+
     res.json({
       users: list.map((u: any) => ({
         id: u.id,
@@ -285,6 +322,8 @@ router.get("/admin/users", requireAdmin, async (req: any, res: any) => {
         createdAt: u.created_at,
         lastSignInAt: u.last_sign_in_at,
         banned: !!u.banned,
+        badge: badgeMap[u.id]?.badge || null,
+        label: badgeMap[u.id]?.label || null,
       })),
     });
   } catch (e: any) {
@@ -424,17 +463,69 @@ router.post("/admin/crawler/stop", requireAdmin, async (req: any, res: any) => {
 
 router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => {
   try {
-    let type = String(req.query?.type || "movie").toLowerCase();
-    if (type === "series") type = "tv";
     const secret = vpsSecret();
-    const { ok, status, data, base } = await vpsFetch(
-      `/admin/crawl-status?secret=${encodeURIComponent(secret)}`,
-      type
+    const keys = ["movie", "tv", "anime"] as const;
+    const endpoints: Record<string, any> = {};
+    let totalEntries = 0;
+    const cacheByType: Record<string, number> = {};
+
+    await Promise.all(
+      keys.map(async (type) => {
+        const base = vpsBaseFor(type);
+        if (!base) {
+          endpoints[type] = {
+            routedTo: null,
+            running: false,
+            error: `${type.toUpperCase()}_API_BASE not set`,
+            crawler: null,
+          };
+          return;
+        }
+        try {
+          const { ok, status, data } = await vpsFetch(
+            `/admin/crawl-status?secret=${encodeURIComponent(secret)}`,
+            type
+          );
+          const crawler = data?.crawler || data?.status || data || null;
+          const running = !!(
+            data?.running ||
+            crawler?.running ||
+            crawler?.isCrawling ||
+            data?.isCrawling
+          );
+          endpoints[type] = {
+            routedTo: base,
+            running,
+            error: ok ? null : data?.error || `HTTP ${status}`,
+            crawler,
+            raw: data,
+          };
+          const byType = data?.cacheByType || crawler?.cacheByType || {};
+          for (const [k, v] of Object.entries(byType)) {
+            cacheByType[k] = (cacheByType[k] || 0) + Number(v || 0);
+          }
+          const te = Number(data?.totalEntries ?? crawler?.totalEntries ?? 0);
+          if (te) totalEntries += te;
+        } catch (e: any) {
+          endpoints[type] = {
+            routedTo: base,
+            running: false,
+            error: e?.message || "fetch failed",
+            crawler: null,
+          };
+        }
+      })
     );
-    res.status(ok ? 200 : status || 502).json({
-      ...(data || { error: "VPS error" }),
-      routedTo: base,
-      type,
+
+    if (!totalEntries) {
+      totalEntries = Object.values(cacheByType).reduce((a, b) => a + Number(b || 0), 0);
+    }
+
+    res.json({
+      endpoints,
+      totalEntries,
+      cacheByType,
+      ts: Date.now(),
     });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
