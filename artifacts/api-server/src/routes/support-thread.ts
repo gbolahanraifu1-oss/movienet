@@ -4,7 +4,7 @@
  */
 import { Router } from "express";
 import { getAuth } from "@clerk/express";
-import { getPool } from "./db";
+import { getPool } from "./db.js";
 
 const router = Router();
 
