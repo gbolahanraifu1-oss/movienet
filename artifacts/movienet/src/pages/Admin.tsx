@@ -337,13 +337,22 @@ export function Admin() {
 
   async function setBadge(id: string, badge: string, label: string) {
     try {
-      await api(`/api/admin/users/${id}/badge`, {
+      setErr(null as any);
+      // optimistic
+      setUsers((prev: any[]) =>
+        (prev || []).map((u) =>
+          u.id === id ? { ...u, badge: badge || null, label: badge ? label : null } : u
+        )
+      );
+      const res = await api(`/api/admin/users/${id}/badge`, {
         method: "POST",
         body: JSON.stringify({ badge, label }),
       });
+      if (res?.error) throw new Error(res.error);
       await loadUsers();
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e.message || "Badge failed");
+      await loadUsers();
     }
   }
 
@@ -712,9 +721,16 @@ export function Admin() {
                     className="w-10 h-10 rounded-full bg-zinc-800"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold truncate">
-                      {[u.firstName, u.lastName].filter(Boolean).join(" ") ||
-                        "User"}
+                    <p className="text-sm font-semibold truncate flex items-center gap-2">
+                      <span className="truncate">
+                        {[u.firstName, u.lastName].filter(Boolean).join(" ") ||
+                          "User"}
+                      </span>
+                      {u.badge ? (
+                        <span className="shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-violet-600 text-white">
+                          {u.label || u.badge}
+                        </span>
+                      ) : null}
                     </p>
                     <p className="text-zinc-500 text-xs truncate">{u.email}</p>
                     <p className="text-zinc-600 text-[10px] font-mono">{u.id}</p>
@@ -744,7 +760,12 @@ export function Admin() {
                       key={p.badge || "clear"}
                       type="button"
                       onClick={() => setBadge(u.id, p.badge, p.label)}
-                      className="text-[10px] font-bold px-2 py-1 rounded-md border border-white/10 bg-zinc-800 text-zinc-200 hover:bg-violet-600/40"
+                      className={
+                        "text-[10px] font-bold px-2 py-1 rounded-md border " +
+                        ((u.badge || "") === (p.badge || "")
+                          ? "border-violet-500 bg-violet-600 text-white"
+                          : "border-white/10 bg-zinc-800 text-zinc-200 hover:bg-violet-600/40")
+                      }
                     >
                       {p.label}
                     </button>
