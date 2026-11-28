@@ -12,6 +12,11 @@ type Msg = {
 };
 
 const POS_KEY = "mn_support_bubble_pos";
+const DEFAULT_AVATAR =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect fill="#7c3aed" width="64" height="64" rx="32"/><circle cx="32" cy="24" r="12" fill="#fff"/><path fill="#fff" d="M8 56c4-14 16-20 24-20s20 6 24 20"/></svg>`
+  );
 
 export function SupportBubble() {
   const { isSignedIn, getToken } = useAuth();
@@ -140,7 +145,7 @@ export function SupportBubble() {
   }
 
   const adminAvatar =
-    msgs.find((m) => m.from === "admin")?.adminImageUrl || "/favicon.ico";
+    msgs.find((m) => m.from === "admin")?.adminImageUrl || DEFAULT_AVATAR;
   const adminName = msgs.find((m) => m.from === "admin")?.adminName || "Support";
 
   // Prevent the chat window from going off-screen if dragged too far left/up
@@ -202,7 +207,7 @@ export function SupportBubble() {
               return (
                 <div key={m.id} className={`flex gap-2 ${mine ? "flex-row-reverse" : ""}`}>
                   <img
-                    src={mine ? user?.imageUrl || "" : m.adminImageUrl || adminAvatar}
+                    src={mine ? (user?.imageUrl || DEFAULT_AVATAR) : (m.adminImageUrl || adminAvatar || DEFAULT_AVATAR)}
                     alt=""
                     className="w-7 h-7 rounded-full object-cover bg-zinc-700 shrink-0"
                   />
