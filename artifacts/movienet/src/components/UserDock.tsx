@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { useAuth, useUser } from "@clerk/react";
+import { useAuth, useUser, useClerk } from "@clerk/react";
 import { Link, useLocation } from "wouter";
 import {
   Bookmark,
@@ -75,7 +75,8 @@ function BadgePill({ badge, label }: { badge?: string | null; label?: string | n
 }
 
 export function UserDock() {
-  const { isLoaded, isSignedIn, getToken, openUserProfile, signOut } = useAuth() as any;
+  const { isLoaded, isSignedIn, getToken, signOut } = useAuth() as any;
+  const { openUserProfile } = useClerk();
   const { user } = useUser();
   const [loc] = useLocation();
   const [tab, setTab] = useState<Tab>(null);
@@ -150,7 +151,10 @@ export function UserDock() {
   useEffect(() => {
     try {
       localStorage.setItem(THEME_KEY, theme);
-      document.documentElement.classList.toggle("light", theme === "light");
+      const root = document.documentElement;
+      root.classList.remove("light", "dark");
+      root.classList.add(theme === "light" ? "light" : "dark");
+      root.style.colorScheme = theme;
     } catch {}
   }, [theme]);
 
