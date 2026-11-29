@@ -87,6 +87,9 @@ export function Admin() {
   const [seriesCatalog, setSeriesCatalog] = useState<
     "us" | "kr" | "cn" | "jp" | "all"
   >("us");
+  const [movieCatalog, setMovieCatalog] = useState<
+    "hollywood" | "animation" | "nollywood" | "korean" | "all"
+  >("hollywood");
   const [busy, setBusy] = useState(false);
 
   const api = useCallback(
