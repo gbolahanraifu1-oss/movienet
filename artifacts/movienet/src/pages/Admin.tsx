@@ -204,7 +204,7 @@ export function Admin() {
                 type: key,
                 pages: Number(pages) || 0,
                 startPage: parseStartPage(startPages[key]),
-                catalog: key === "tv" ? seriesCatalog : undefined,
+                catalog: key === "tv" ? seriesCatalog : key === "movie" ? movieCatalog : undefined,
                 originCountry:
                   key === "tv"
                     ? seriesCatalog === "us"
@@ -235,11 +235,19 @@ export function Admin() {
                     type: key,
                     pages: Number(pages) || 0,
                     startPage: parseStartPage(startPages[key]),
-                    catalog: key === "tv" ? seriesCatalog : undefined,
+                    catalog: key === "tv" ? seriesCatalog : key === "movie" ? movieCatalog : undefined,
                     originCountry:
                       key === "tv"
                         ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
-                        : undefined,
+                        : key === "movie"
+                          ? {
+                              hollywood: "US",
+                              animation: "",
+                              nollywood: "NG",
+                              korean: "KR",
+                              all: "",
+                            }[movieCatalog]
+                          : undefined,
                     source: key === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
                   }),
                 });
@@ -261,11 +269,19 @@ export function Admin() {
               type: t0,
               pages: Number(pages) || 0,
               startPage: parseStartPage(startPages[key] || ""),
-              catalog: t0 === "tv" ? seriesCatalog : undefined,
+              catalog: t0 === "tv" ? seriesCatalog : t0 === "movie" ? movieCatalog : undefined,
               originCountry:
                 t0 === "tv"
                   ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
-                  : undefined,
+                  : t0 === "movie"
+                    ? {
+                        hollywood: "US",
+                        animation: "",
+                        nollywood: "NG",
+                        korean: "KR",
+                        all: "",
+                      }[movieCatalog]
+                    : undefined,
               source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
             }),
           });
@@ -283,11 +299,19 @@ export function Admin() {
                 type: t0,
               pages: Number(pages) || 0,
               startPage: parseStartPage(startPages[key] || ""),
-              catalog: t0 === "tv" ? seriesCatalog : undefined,
+              catalog: t0 === "tv" ? seriesCatalog : t0 === "movie" ? movieCatalog : undefined,
               originCountry:
                 t0 === "tv"
                   ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
-                  : undefined,
+                  : t0 === "movie"
+                    ? {
+                        hollywood: "US",
+                        animation: "",
+                        nollywood: "NG",
+                        korean: "KR",
+                        all: "",
+                      }[movieCatalog]
+                    : undefined,
               source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
               }),
             });
@@ -622,6 +646,35 @@ export function Admin() {
                       </p>
                     ) : null}
 
+
+
+                    {key === "movie" ? (
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-zinc-500 uppercase">
+                          Movie catalog
+                        </label>
+                        <select
+                          value={movieCatalog}
+                          onChange={(e) =>
+                            setMovieCatalog(
+                              e.target.value as
+                                | "hollywood"
+                                | "animation"
+                                | "nollywood"
+                                | "korean"
+                                | "all"
+                            )
+                          }
+                          className="w-full rounded-lg bg-zinc-950 border border-violet-500/40 px-3 py-2 text-sm text-white"
+                        >
+                          <option value="hollywood">Hollywood / Western</option>
+                          <option value="animation">Animation</option>
+                          <option value="nollywood">Nollywood (NG)</option>
+                          <option value="korean">Korean movies</option>
+                          <option value="all">Mixed popular</option>
+                        </select>
+                      </div>
+                    ) : null}
 
                     {key === "tv" ? (
                       <div className="space-y-1">
