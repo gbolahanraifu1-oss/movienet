@@ -205,39 +205,29 @@ async function deleteAnnouncement(id: number) {
  */
 function vpsBaseFor(type?: string) {
   const t = String(type || "movie").toLowerCase();
-  const movie =
+  const movie = (
     process.env.MOVIE_API_BASE ||
     process.env.VPS_BASE ||
     process.env.VITE_MOVIE_API_BASE ||
-    "https://movienetapi.hidenplay.net";
-  const series =
+    ""
+  ).replace(/\/$/, "");
+  const series = (
     process.env.SERIES_API_BASE ||
     process.env.SERIES_VPS_BASE ||
     process.env.VITE_SERIES_API_BASE ||
-    "";
-  const anime =
+    ""
+  ).replace(/\/$/, "");
+  const anime = (
     process.env.ANIME_API_BASE ||
     process.env.ANIME_VPS_BASE ||
     process.env.VITE_ANIME_API_BASE ||
-    "";
+    ""
+  ).replace(/\/$/, "");
 
-  let base = movie;
-  if (t === "tv" || t === "series") {
-    if (!series) {
-      throw new Error(
-        "SERIES_API_BASE not set — series crawler runs on Spaceify, not main. Set SERIES_API_BASE=https://movienet.spcfy.eu"
-      );
-    }
-    base = series;
-  } else if (t === "anime") {
-    if (!anime) {
-      throw new Error(
-        "ANIME_API_BASE not set — anime crawler is on a separate VPS. Set ANIME_API_BASE or leave anime off main."
-      );
-    }
-    base = anime;
-  }
-  return String(base).replace(/\/$/, "");
+  if (t === "tv" || t === "series") return series || "";
+  if (t === "anime") return anime || "";
+  // movie: prefer explicit env; no dead hidenplay default (that forced fake READY / bad routes)
+  return movie || "";
 }
 
 function vpsBase() {
@@ -250,8 +240,12 @@ function vpsSecret() {
 
 async function vpsFetch(pathAndQuery: string, type?: string) {
   const fetchFn = (globalThis as any).fetch as (input: string, init?: any) => Promise<any>;
-  const url = `${vpsBaseFor(type)}${pathAndQuery}`;
-  const r = await fetchFn(url, { headers: { Accept: "application/json" } });
+  const base = vpsBaseFor(type);
+  if (!base) {
+    return { ok: false, status: 0, data: { error: "VPS base not configured" }, base: "" };
+  }
+  const url = `${base}${pathAndQuery.startsWith("/") ? pathAndQuery : "/" + pathAndQuery}`;
+  const r = await fetchFn(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout?.(25000) });
   const text = await r.text();
   let data: any = null;
   try {
@@ -481,12 +475,29 @@ router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => 
 
     await Promise.all(
       keys.map(async (type) => {
-        const base = vpsBaseFor(type);
-        if (!base) {
+        let base = "";
+        try {
+          base = vpsBaseFor(type) || "";
+        } catch (e: any) {
           endpoints[type] = {
             routedTo: null,
             running: false,
-            error: `${type.toUpperCase()}_API_BASE not set`,
+            error: e?.message || "base resolve failed",
+            crawler: null,
+          };
+          return;
+        }
+        if (!base) {
+          const envHint =
+            type === "tv"
+              ? "SERIES_API_BASE"
+              : type === "anime"
+                ? "ANIME_API_BASE"
+                : "MOVIE_API_BASE";
+          endpoints[type] = {
+            routedTo: null,
+            running: false,
+            error: `${envHint} not set on api-server`,
             crawler: null,
           };
           return;
@@ -514,7 +525,13 @@ router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => 
           for (const [k, v] of Object.entries(byType)) {
             cacheByType[k] = (cacheByType[k] || 0) + Number(v || 0);
           }
-          const te = Number(data?.totalEntries ?? crawler?.totalEntries ?? 0);
+          const te = Number(
+            data?.totalEntries ??
+              crawler?.totalEntries ??
+              crawler?.cacheEntries ??
+              data?.entries ??
+              0
+          );
           if (te) totalEntries += te;
         } catch (e: any) {
           endpoints[type] = {
