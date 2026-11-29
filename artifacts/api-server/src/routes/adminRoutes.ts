@@ -413,11 +413,21 @@ router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => 
       res.status(500).json({ error: "API_SECRET / VPS_SECRET not configured on api-server" });
       return;
     }
-    const q =
+    const catalog = String(req.body?.catalog || "").toLowerCase();
+    const originCountry = String(req.body?.originCountry || "").toUpperCase();
+    const source = String(req.body?.source || "").toLowerCase();
+    let q =
       `/admin/crawl?secret=${encodeURIComponent(secret)}` +
       `&type=${encodeURIComponent(type)}` +
       `&pages=${encodeURIComponent(String(pages))}` +
       `&startPage=${encodeURIComponent(String(startPage))}`;
+    if (catalog) q += `&catalog=${encodeURIComponent(catalog)}`;
+    if (originCountry) q += `&originCountry=${encodeURIComponent(originCountry)}`;
+    if (source) q += `&source=${encodeURIComponent(source)}`;
+    // K-drama default source hint for series VPS
+    if (type === "tv" && originCountry === "KR" && !source) {
+      q += `&source=nkiri`;
+    }
     const { ok, status, data, base } = await vpsFetch(q, type);
     res.status(ok ? 200 : status || 502).json({
       ...(data || { error: "VPS error" }),
