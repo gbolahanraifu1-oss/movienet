@@ -84,6 +84,9 @@ export function Admin() {
   const [crawl, setCrawl] = useState<CrawlerStatus | null>(null);
   const [pages, setPages] = useState(3);
   const [startPages, setStartPages] = useState({ movie: "", tv: "", anime: "" });
+  const [seriesCatalog, setSeriesCatalog] = useState<
+    "us" | "kr" | "cn" | "jp" | "all"
+  >("us");
   const [busy, setBusy] = useState(false);
 
   const api = useCallback(
@@ -201,6 +204,20 @@ export function Admin() {
                 type: key,
                 pages: Number(pages) || 0,
                 startPage: parseStartPage(startPages[key]),
+                catalog: key === "tv" ? seriesCatalog : undefined,
+                originCountry:
+                  key === "tv"
+                    ? seriesCatalog === "us"
+                      ? "US"
+                      : seriesCatalog === "kr"
+                        ? "KR"
+                        : seriesCatalog === "cn"
+                          ? "CN"
+                          : seriesCatalog === "jp"
+                            ? "JP"
+                            : undefined
+                    : undefined,
+                source: key === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
               }),
             });
           } catch (e: any) {
@@ -218,6 +235,12 @@ export function Admin() {
                     type: key,
                     pages: Number(pages) || 0,
                     startPage: parseStartPage(startPages[key]),
+                    catalog: key === "tv" ? seriesCatalog : undefined,
+                    originCountry:
+                      key === "tv"
+                        ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
+                        : undefined,
+                    source: key === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
                   }),
                 });
               } catch (e2: any) {
@@ -238,6 +261,12 @@ export function Admin() {
               type: t0,
               pages: Number(pages) || 0,
               startPage: parseStartPage(startPages[key] || ""),
+              catalog: t0 === "tv" ? seriesCatalog : undefined,
+              originCountry:
+                t0 === "tv"
+                  ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
+                  : undefined,
+              source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
             }),
           });
         } catch (e: any) {
@@ -252,8 +281,14 @@ export function Admin() {
               method: "POST",
               body: JSON.stringify({
                 type: t0,
-                pages: Number(pages) || 0,
-                startPage: parseStartPage(startPages[key] || ""),
+              pages: Number(pages) || 0,
+              startPage: parseStartPage(startPages[key] || ""),
+              catalog: t0 === "tv" ? seriesCatalog : undefined,
+              originCountry:
+                t0 === "tv"
+                  ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
+                  : undefined,
+              source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
               }),
             });
           } else {
@@ -785,4 +820,26 @@ export function Admin() {
       </div>
     </div>
   );
+
+                {key === "tv" && (
+                  <div className="mb-3">
+                    <p className="text-[10px] uppercase text-zinc-500 mb-1">Series catalog</p>
+                    <select
+                      value={seriesCatalog}
+                      onChange={(e) =>
+                        setSeriesCatalog(e.target.value as typeof seriesCatalog)
+                      }
+                      className="w-full rounded-lg bg-zinc-950 border border-white/10 px-2 py-2 text-sm"
+                    >
+                      <option value="us">American / Western</option>
+                      <option value="kr">K-Drama (NKIRI + TMDB KR)</option>
+                      <option value="cn">C-Drama (TMDB CN)</option>
+                      <option value="jp">J-Drama / Japanese TV</option>
+                      <option value="all">Mixed (no country filter)</option>
+                    </select>
+                    <p className="text-[10px] text-zinc-500 mt-1">
+                      K-Drama uses strict title match on NKIRI. Mixed skips origin filter.
+                    </p>
+                  </div>
+                )}
 }
