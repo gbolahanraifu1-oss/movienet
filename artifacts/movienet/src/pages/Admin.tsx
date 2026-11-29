@@ -622,6 +622,33 @@ export function Admin() {
                       </p>
                     ) : null}
 
+
+                    {key === "tv" ? (
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-zinc-500 uppercase">
+                          Series catalog
+                        </label>
+                        <select
+                          value={seriesCatalog}
+                          onChange={(e) =>
+                            setSeriesCatalog(
+                              e.target.value as "us" | "kr" | "cn" | "jp" | "all"
+                            )
+                          }
+                          className="w-full rounded-lg bg-zinc-950 border border-violet-500/40 px-3 py-2 text-sm text-white"
+                        >
+                          <option value="us">American / Western</option>
+                          <option value="kr">K-Drama (NKIRI + TMDB KR)</option>
+                          <option value="cn">C-Drama (TMDB CN)</option>
+                          <option value="jp">J-Drama / Japanese TV</option>
+                          <option value="all">Mixed (no country filter)</option>
+                        </select>
+                        <p className="text-[10px] text-zinc-500">
+                          K-Drama uses strict NKIRI match. Pick catalog before Start Series.
+                        </p>
+                      </div>
+                    ) : null}
+
                     <div className="mt-auto space-y-2 pt-1">
                       <label className="text-[10px] text-zinc-500 uppercase">
                         Start from page
@@ -820,26 +847,4 @@ export function Admin() {
       </div>
     </div>
   );
-
-                {key === "tv" && (
-                  <div className="mb-3">
-                    <p className="text-[10px] uppercase text-zinc-500 mb-1">Series catalog</p>
-                    <select
-                      value={seriesCatalog}
-                      onChange={(e) =>
-                        setSeriesCatalog(e.target.value as typeof seriesCatalog)
-                      }
-                      className="w-full rounded-lg bg-zinc-950 border border-white/10 px-2 py-2 text-sm"
-                    >
-                      <option value="us">American / Western</option>
-                      <option value="kr">K-Drama (NKIRI + TMDB KR)</option>
-                      <option value="cn">C-Drama (TMDB CN)</option>
-                      <option value="jp">J-Drama / Japanese TV</option>
-                      <option value="all">Mixed (no country filter)</option>
-                    </select>
-                    <p className="text-[10px] text-zinc-500 mt-1">
-                      K-Drama uses strict title match on NKIRI. Mixed skips origin filter.
-                    </p>
-                  </div>
-                )}
 }
