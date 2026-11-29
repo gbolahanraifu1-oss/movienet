@@ -9,12 +9,13 @@ import { Link } from "wouter";
 import { ContentCard } from "../components/ContentCard";
 import { AdSlot } from "../components/AdSlot";
 import { format } from "date-fns";
-import { Show } from "@clerk/react";
+import { Show, useAuth } from "@clerk/react";
 import { useToast } from "@/hooks/use-toast";
 import { WatchlistButton } from "@/components/WatchlistButton";
 
 export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', id: string }) {
   const { toast } = useToast();
+  const { getToken, isSignedIn } = useAuth();
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
 
   // Conditionally fetch based on type — series uses /api/series/:id (NOT anime)
@@ -66,7 +67,7 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
     return <div className="min-h-[80vh] flex items-center justify-center text-zinc-500">Title not found</div>;
   }
 
-  const handleRemindMe = () => {
+  const handleRemindMe = async () => {
     if (!data?.id || !data?.title) {
       toast({
         title: "Can't set reminder",
@@ -76,16 +77,18 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
       return;
     }
 
+    // Persist real media type (movie | series | anime)
     const contentType =
-      data.type === "anime" ? "anime" : data.type === "series" ? "movie" : "movie"; // reminders schema: movie|anime
+      type === "anime" ? "anime" : type === "series" ? "series" : "movie";
     const releaseDate =
       data.releaseDate ||
       new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
     const payload = {
       contentId: String(data.id),
-      contentType: contentType as "movie" | "anime",
+      contentType,
       contentTitle: data.title,
+      title: data.title,
       posterUrl: data.posterUrl || null,
       releaseDate:
         typeof releaseDate === "string"
@@ -93,11 +96,11 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
           : new Date(releaseDate).toISOString(),
     };
 
-    // Local fallback so the action always succeeds on this device
+    // Always keep a local copy for Alerts dock
     try {
       const key = "mn_reminders";
       const prev = JSON.parse(localStorage.getItem(key) || "[]").filter(
-        (x: any) => x.contentId !== payload.contentId
+        (x: any) => String(x.contentId) !== payload.contentId
       );
       localStorage.setItem(
         key,
@@ -107,28 +110,40 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
       /* ignore */
     }
 
-    createReminder.mutate(
-      { data: payload },
-      {
-        onSuccess: () => {
-          toast({
-            title: "Reminder Set!",
-            description: `We'll notify you when ${data.title} drops.`,
-          });
-        },
-        onError: (err: any) => {
-          const status = err?.status;
-          const raw = String(err?.data?.error || err?.message || "");
-          const isAuth = status === 401 || /unauthor/i.test(raw);
-          toast({
-            title: "Reminder saved in Alerts",
-            description: isAuth
-              ? "Kept on this device. Sign in anytime to sync across devices."
-              : (raw.slice(0, 140) || "Saved on this device."),
-          });
-        },
+    // Server sync with Clerk Bearer (api-client hook was posting without auth → 401)
+    try {
+      const token = await getToken?.();
+      if (!token) {
+        toast({
+          title: "Reminder saved on this device",
+          description: "Sign in to sync Alerts across devices.",
+        });
+        return;
       }
-    );
+      const r = await fetch("/api/reminders", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        throw new Error(body?.error || `HTTP ${r.status}`);
+      }
+      toast({
+        title: "Reminder Set!",
+        description: `Saved to your account — check Alerts in the dock.`,
+      });
+      window.dispatchEvent(new Event("mn:reminders-updated"));
+    } catch (err: any) {
+      toast({
+        title: "Reminder saved on this device",
+        description: String(err?.message || "Server sync failed; kept locally."),
+      });
+    }
   };
 
   return (
