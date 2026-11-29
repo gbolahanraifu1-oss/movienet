@@ -35,14 +35,34 @@ type ReminderItem = {
 
 const THEME_KEY = "mn_theme";
 const RECENT_KEY = "mn_recent";
-const glass =
-  "border border-white/10 shadow-2xl backdrop-blur-xl";
+const REMINDERS_KEY = "mn_reminders";
+const glass = "border border-white/10 shadow-2xl backdrop-blur-xl";
 const glassPill = "rounded-2xl border border-white/10 bg-white/5";
 
 function readRecent(): ListItem[] {
   try {
     const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
     return Array.isArray(raw) ? raw.slice(0, 40) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadLocalReminders(): ReminderItem[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REMINDERS_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((x: any, i: number) => ({
+        id: Number(x.id) || -(i + 1),
+        contentId: String(x.contentId || x.id || ""),
+        contentType: String(x.contentType || x.type || "movie"),
+        title: String(x.title || x.contentTitle || "Untitled"),
+        releaseDate: x.releaseDate || x.release_date || undefined,
+        released: !!(x.released || x.notified),
+        notified: !!x.notified,
+      }))
+      .filter((x) => x.contentId);
   } catch {
     return [];
   }
@@ -64,19 +84,7 @@ function BadgePill({ badge, label }: { badge?: string | null; label?: string | n
     vip: "bg-fuchsia-600 text-white",
   };
   const cls = styles[badge] || "bg-zinc-600 text-white";
-  
-  useEffect(() => {
-    const onUpd = () => {
-      if (isSignedIn) loadReminders();
-      else setReminders(loadLocalReminders());
-    };
-    window.addEventListener("mn:reminders-updated", onUpd);
-    // also show local when signed out
-    if (!isSignedIn) setReminders(loadLocalReminders());
-    return () => window.removeEventListener("mn:reminders-updated", onUpd);
-  }, [isSignedIn, loadReminders]);
-
-return (
+  return (
     <span
       className={`inline-flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-md ${cls}`}
     >
@@ -158,6 +166,18 @@ export function UserDock() {
       setReminders(loadLocalReminders());
     }
   }, [authFetch, isSignedIn]);
+
+  useEffect(() => {
+    const onUpd = () => {
+      if (isSignedIn) loadReminders();
+      else setReminders(loadLocalReminders());
+    };
+    window.addEventListener("mn:reminders-updated", onUpd);
+    if (!isSignedIn) setReminders(loadLocalReminders());
+    else loadReminders();
+    return () => window.removeEventListener("mn:reminders-updated", onUpd);
+  }, [isSignedIn, loadReminders]);
+
 
   const loadBadge = useCallback(async () => {
     if (!isSignedIn) return;
