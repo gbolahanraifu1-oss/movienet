@@ -40,7 +40,7 @@ function hasLocalReminder(contentId: string) {
 export function Calendar() {
   const { data, isLoading } = useGetCalendar({});
   const { toast } = useToast();
-  const { isSignedIn } = useAuth();
+  const { isSignedIn, getToken } = useAuth();
   const createReminder = useCreateReminder();
   const [saved, setSaved] = useState<Set<string>>(new Set());
 
@@ -48,7 +48,7 @@ export function Calendar() {
     setSaved(new Set(loadLocalReminders().map((r) => r.contentId)));
   }, []);
 
-  const handleRemindMe = (entry: any) => {
+  const handleRemindMe = async (entry: any) => {
     if (!entry?.id || !entry?.title) {
       toast({
         title: "Can't set reminder",
@@ -58,8 +58,9 @@ export function Calendar() {
       return;
     }
 
+    const rawType = String(entry.type || entry.media_type || "movie").toLowerCase();
     const contentType =
-      entry.type === "anime" || entry.type === "series" ? entry.type === "series" ? "anime" : "anime" : "movie";
+      rawType === "anime" ? "anime" : rawType in { series: 1, tv: 1, show: 1 } ? "series" : "movie";
     const releaseDate =
       entry.releaseDate ||
       entry.release_date ||
@@ -67,15 +68,16 @@ export function Calendar() {
 
     const payload = {
       contentId: String(entry.id),
-      contentType: contentType === "anime" ? "anime" : "movie",
+      contentType,
       contentTitle: entry.title,
+      title: entry.title,
       posterUrl: entry.posterUrl || entry.poster_path || null,
       releaseDate: typeof releaseDate === "string" ? releaseDate : new Date(releaseDate).toISOString(),
     };
 
-    // Always persist locally so the button feels instant and works offline / if API is down
     saveLocalReminder({ ...payload, at: Date.now() });
     setSaved((prev) => new Set(prev).add(payload.contentId));
+    window.dispatchEvent(new Event("mn:reminders-updated"));
 
     if (!isSignedIn) {
       toast({
@@ -85,29 +87,32 @@ export function Calendar() {
       return;
     }
 
-    createReminder.mutate(
-      { data: payload },
-      {
-        onSuccess: () => {
-          toast({
-            title: "Reminder Set!",
-            description: `We'll remind you about ${entry.title}.`,
-          });
+    try {
+      const token = await getToken?.();
+      if (!token) throw new Error("No session token");
+      const r = await fetch("/api/reminders", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
         },
-        onError: (err: any) => {
-          const status = err?.status;
-          const raw = String(err?.data?.error || err?.message || "");
-          const isAuth = status === 401 || /unauthor/i.test(raw);
-          toast({
-            title: "Reminder saved in Alerts",
-            description: isAuth
-              ? "Kept on this device. Sign in anytime to sync across devices."
-              : (raw.slice(0, 140) || "Saved on this device."),
-          });
-        },
-      }
-    );
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body?.error || `HTTP ${r.status}`);
+      toast({
+        title: "Reminder Set!",
+        description: `We'll remind you about ${entry.title}.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: "Reminder saved in Alerts",
+        description: String(err?.message || "Kept on this device."),
+      });
+    }
   };
+;
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-5xl min-h-[80vh]">
