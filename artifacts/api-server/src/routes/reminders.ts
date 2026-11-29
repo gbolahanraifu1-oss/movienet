@@ -15,10 +15,10 @@ function requireAuth(req: any, res: any, next: any) {
   next();
 }
 
-function normType(t: any) {
-  const x = String(t || "movie").toLowerCase();
-  if (x === "tv" || x === "series") return "series";
-  if (x === "anime") return "anime";
+function normType(v: any): string {
+  const s = String(v || "movie").toLowerCase();
+  if (s === "anime") return "anime";
+  if (s === "series" || s === "tv" || s === "show") return "series";
   return "movie";
 }
 
