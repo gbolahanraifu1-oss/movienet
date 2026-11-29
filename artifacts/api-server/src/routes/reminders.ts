@@ -44,6 +44,26 @@ async function ensureTable() {
   try {
     await p.query(`ALTER TABLE reminders ADD COLUMN IF NOT EXISTS notified BOOLEAN NOT NULL DEFAULT FALSE`);
   } catch { /* */ }
+  // Existing DBs may lack the unique key that ON CONFLICT needs
+  try {
+    await p.query(`
+      DO $$ BEGIN
+        ALTER TABLE reminders
+          ADD CONSTRAINT reminders_user_content_unique
+          UNIQUE (user_id, content_id, content_type);
+      EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL;
+      END $$;
+    `);
+  } catch (e: any) {
+    try {
+      await p.query(
+        `CREATE UNIQUE INDEX IF NOT EXISTS reminders_user_content_uidx
+         ON reminders (user_id, content_id, content_type)`
+      );
+    } catch (e2: any) {
+      console.warn("[reminders] unique constraint:", e2?.message || e?.message);
+    }
+  }
   tableReady = true;
 }
 
