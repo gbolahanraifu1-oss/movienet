@@ -64,7 +64,19 @@ function BadgePill({ badge, label }: { badge?: string | null; label?: string | n
     vip: "bg-fuchsia-600 text-white",
   };
   const cls = styles[badge] || "bg-zinc-600 text-white";
-  return (
+  
+  useEffect(() => {
+    const onUpd = () => {
+      if (isSignedIn) loadReminders();
+      else setReminders(loadLocalReminders());
+    };
+    window.addEventListener("mn:reminders-updated", onUpd);
+    // also show local when signed out
+    if (!isSignedIn) setReminders(loadLocalReminders());
+    return () => window.removeEventListener("mn:reminders-updated", onUpd);
+  }, [isSignedIn, loadReminders]);
+
+return (
     <span
       className={`inline-flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-md ${cls}`}
     >
@@ -130,10 +142,20 @@ export function UserDock() {
     try {
       const r = await authFetch("/api/reminders");
       const d = await r.json().catch(() => ({}));
-      setReminders(Array.isArray(d?.items) ? d.items : []);
-      setAlertBadge(Number(d?.badgeCount || 0));
+      const server: ReminderItem[] = Array.isArray(d?.items) ? d.items : [];
+      const local = loadLocalReminders();
+      // merge by contentId+type, prefer server rows
+      const map = new Map<string, ReminderItem>();
+      for (const x of local) map.set(`${x.contentType}:${x.contentId}`, x);
+      for (const x of server) map.set(`${x.contentType}:${x.contentId}`, x);
+      const merged = Array.from(map.values());
+      setReminders(merged);
+      setAlertBadge(
+        Number(d?.badgeCount || 0) ||
+          merged.filter((x) => x.released || x.notified).length
+      );
     } catch {
-      /* */
+      setReminders(loadLocalReminders());
     }
   }, [authFetch, isSignedIn]);
 
