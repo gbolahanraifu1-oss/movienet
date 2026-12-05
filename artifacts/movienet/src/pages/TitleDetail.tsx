@@ -2,7 +2,7 @@ import { useGetMovie, useGetAnime, useCreateReminder, getGetMovieQueryKey, getGe
 import { useParams } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Star, Clock, CalendarIcon, Download, Bell, Play, Zap, ListVideo } from "lucide-react";
 import { Link } from "wouter";
@@ -12,6 +12,7 @@ import { format } from "date-fns";
 import { Show, useAuth } from "@clerk/react";
 import { useToast } from "@/hooks/use-toast";
 import { WatchlistButton } from "@/components/WatchlistButton";
+import { RequestBell } from "@/components/RequestBell";
 
 export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', id: string }) {
   const { toast } = useToast();
@@ -39,6 +40,41 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
   // Scraper cluster: anime → anime, series → series, movie → movie
   const scraperSource = type === "anime" ? "anime" : type === "series" ? "series" : "movie";
   const isTv = type === "anime" || type === "series";
+
+  const [linkAvailable, setLinkAvailable] = useState<boolean | null>(null);
+  const [availChecking, setAvailChecking] = useState(false);
+
+  useEffect(() => {
+    if (!data?.title || !data?.isReleased) {
+      setLinkAvailable(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setAvailChecking(true);
+      try {
+        const q = new URLSearchParams({
+          q: String(data.title),
+          source: scraperSource,
+          type: scraperSource,
+        });
+        if (isTv) {
+          q.set("season", "1");
+          q.set("episode", "1");
+        }
+        const r = await fetch(`/api/availability?${q.toString()}`);
+        const d = await r.json().catch(() => ({}));
+        if (!cancelled) setLinkAvailable(!!d?.available);
+      } catch {
+        if (!cancelled) setLinkAvailable(false);
+      } finally {
+        if (!cancelled) setAvailChecking(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [data?.title, data?.isReleased, scraperSource, isTv]);
 
   // Anime seasons (extra fields from API; typed loosely until schema regen)
   const seasons: Array<{
@@ -178,18 +214,32 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
             <div className="flex flex-col gap-3">
               {data.isReleased ? (
                 <>
-                  <Button asChild className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 text-lg shadow-lg shadow-primary/20">
-                    <Link href={`/watch?${new URLSearchParams({
-                      type: scraperSource,
-                      source: scraperSource,
-                      id: String(id),
-                      title: data.title || "",
-                      ...(isTv ? { season: "1", episode: "1" } : {}),
-                      back: `/title/${type}/${id}`,
-                    }).toString()}`}>
-                      <Play className="w-5 h-5 mr-2 fill-current" /> Watch Now
-                    </Link>
-                  </Button>
+                  {availChecking || linkAvailable === null ? (
+                    <Button disabled className="w-full h-12 bg-zinc-800 text-zinc-400 font-bold text-lg">
+                      Checking availability…
+                    </Button>
+                  ) : linkAvailable ? (
+                    <Button asChild className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12 text-lg shadow-lg shadow-primary/20">
+                      <Link href={`/watch?${new URLSearchParams({
+                        type: scraperSource,
+                        source: scraperSource,
+                        id: String(id),
+                        title: data.title || "",
+                        ...(isTv ? { season: "1", episode: "1" } : {}),
+                        back: `/title/${type}/${id}`,
+                      }).toString()}`}>
+                        <Play className="w-5 h-5 mr-2 fill-current" /> Watch Now
+                      </Link>
+                    </Button>
+                  ) : (
+                    <RequestBell
+                      contentId={String(id)}
+                      contentType={type === "series" ? "series" : type}
+                      title={data.title ?? ""}
+                      posterUrl={data.posterUrl ?? undefined}
+                      onFound={() => setLinkAvailable(true)}
+                    />
+                  )}
 
                   <WatchlistButton
                     contentId={String(id)}
