@@ -14,6 +14,8 @@ import supportRouter from "./support.js";
 import watchlistRouter from "./watchlist.js";
 import badgesRouter from "./badges.js";
 import supportThreadRouter from "./support-thread.js";
+import requestsRouter from "./requests.js";
+import availabilityRouter from "./availability.js";
 
 const router = Router();
 
@@ -32,5 +34,7 @@ router.use(supportRouter);
 router.use(watchlistRouter);
 router.use(badgesRouter);
 router.use(supportThreadRouter);
+router.use(requestsRouter);
+router.use(availabilityRouter);
 
 export default router;
