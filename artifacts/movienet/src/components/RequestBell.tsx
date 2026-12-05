@@ -73,7 +73,7 @@ export function RequestBell({
         setDone(true);
         toast({
           title: "Now available",
-          description: `${title} was found on the scraper. You can watch/download.`,
+          description: `${title} is ready — you can watch or download.`,
         });
         onFound?.();
       } else {
@@ -81,7 +81,7 @@ export function RequestBell({
         setCount(typeof d.requestCount === "number" ? d.requestCount : 1);
         toast({
           title: "Request sent",
-          description: `${title} — ${d.requestCount || 1} request(s). We'll prioritize popular titles.`,
+          description: `${title} — ${d.requestCount || 1} request(s).`,
         });
       }
     } catch (e: any) {
@@ -125,7 +125,7 @@ export function RequestBell({
       {busy ? (
         <>
           <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-          Checking scraper…
+          Requesting…
         </>
       ) : found ? (
         <>
