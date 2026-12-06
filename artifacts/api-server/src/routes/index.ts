@@ -16,6 +16,7 @@ import badgesRouter from "./badges.js";
 import supportThreadRouter from "./support-thread.js";
 import requestsRouter from "./requests.js";
 import availabilityRouter from "./availability.js";
+import sitemapRouter from "./sitemap.js";
 
 const router = Router();
 
