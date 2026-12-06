@@ -575,36 +575,28 @@ export function Admin() {
               ).map(([key, label]) => {
                 const ep = crawl?.endpoints?.[key];
                 const ec = ep?.crawler;
-                const run = !!(ep?.running || ec?.running || ec?.isCrawling || ep?.busy);
+                const run = !!(ep?.running || ec?.running || ec?.isCrawling);
                 const hasUrl = !!ep?.routedTo;
-                const softErr = !!(ep?.degraded || /timeout|busy/i.test(String(ep?.error || "")));
-                // Hard down only when URL known and error is not a status timeout
-                const down = !!(ep?.error && hasUrl && !run && !softErr);
+                const down = !!(ep?.error && hasUrl);
                 const badgeCls = run
                   ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
                   : !hasUrl
                     ? "bg-red-500/20 text-red-400 border-red-500/40"
                     : down
                       ? "bg-orange-500/20 text-orange-300 border-orange-500/40"
-                      : softErr
-                        ? "bg-sky-500/20 text-sky-300 border-sky-500/40"
-                        : "bg-amber-500/20 text-amber-300 border-amber-500/40";
+                      : "bg-amber-500/20 text-amber-300 border-amber-500/40";
                 const badgeLabel = run
                   ? "RUNNING"
                   : !hasUrl
                     ? "NO URL"
                     : down
                       ? "DOWN"
-                      : softErr
-                        ? "BUSY"
-                        : "READY";
+                      : "READY";
                 const cardBorder = run
                   ? "border-emerald-500/40"
                   : !hasUrl
                     ? "border-red-500/30"
-                    : softErr
-                      ? "border-sky-500/30"
-                      : "border-amber-500/25";
+                    : "border-amber-500/25";
 
                 return (
                   <div
