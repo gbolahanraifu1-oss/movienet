@@ -238,14 +238,25 @@ function vpsSecret() {
   return process.env.API_SECRET || process.env.VPS_SECRET || process.env.MOVIE_API_SECRET || "";
 }
 
-async function vpsFetch(pathAndQuery: string, type?: string) {
+async function vpsFetch(pathAndQuery: string, type?: string, timeoutMs = 25000) {
   const fetchFn = (globalThis as any).fetch as (input: string, init?: any) => Promise<any>;
-  const base = vpsBaseFor(type);
+  let base = "";
+  try {
+    base = vpsBaseFor(type) || "";
+  } catch {
+    base = "";
+  }
   if (!base) {
     return { ok: false, status: 0, data: { error: "VPS base not configured" }, base: "" };
   }
   const url = `${base}${pathAndQuery.startsWith("/") ? pathAndQuery : "/" + pathAndQuery}`;
-  const r = await fetchFn(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout?.(25000) });
+  const init: any = { headers: { Accept: "application/json" } };
+  try {
+    if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
+      init.signal = AbortSignal.timeout(timeoutMs);
+    }
+  } catch (_) {}
+  const r = await fetchFn(url, init);
   const text = await r.text();
   let data: any = null;
   try {
@@ -505,7 +516,8 @@ router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => 
         try {
           const { ok, status, data } = await vpsFetch(
             `/admin/crawl-status?secret=${encodeURIComponent(secret)}`,
-            type
+            type,
+            45000
           );
           const crawler = data?.crawler || data?.status || data || null;
           const running = !!(
@@ -534,10 +546,15 @@ router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => 
           );
           if (te) totalEntries += te;
         } catch (e: any) {
+          const msg = e?.message || "fetch failed";
+          const isTimeout = /timeout|aborted|TimeoutError|network/i.test(msg);
+          // VPS busy crawling often times out status — not the same as offline
           endpoints[type] = {
             routedTo: base,
-            running: false,
-            error: e?.message || "fetch failed",
+            running: isTimeout ? true : false, // optimistic: busy ≠ down
+            busy: isTimeout,
+            degraded: true,
+            error: isTimeout ? "status timeout (crawler likely busy)" : msg,
             crawler: null,
           };
         }
