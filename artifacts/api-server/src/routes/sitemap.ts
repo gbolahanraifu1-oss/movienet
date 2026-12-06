@@ -5,10 +5,16 @@ interface SitemapItem {
   slug?: string;
 }
 
+interface SitemapResponse {
+  header: (field: string, value: string) => unknown;
+  send: (body?: unknown) => unknown;
+  status: (code: number) => { end: () => unknown };
+}
+
 const router = Router();
 const BASE_URL = "https://movienet.dpdns.org";
 
-router.get("/sitemap.xml", async (_req, res) => {
+router.get("/sitemap.xml", async (_req: unknown, res: SitemapResponse) => {
   try {
     const staticRoutes = [
       { path: "/", freq: "daily", priority: "1.0" },
