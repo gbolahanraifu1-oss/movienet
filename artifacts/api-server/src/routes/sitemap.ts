@@ -1,4 +1,4 @@
-import { Router, Request, Response } from "express";
+import { Router } from "express";
 
 interface SitemapItem {
   id?: string | number;
@@ -8,7 +8,7 @@ interface SitemapItem {
 const router = Router();
 const BASE_URL = "https://movienet.dpdns.org";
 
-router.get("/sitemap.xml", async (_req: Request, res: Response) => {
+router.get("/sitemap.xml", async (_req, res) => {
   try {
     const staticRoutes = [
       { path: "/", freq: "daily", priority: "1.0" },
