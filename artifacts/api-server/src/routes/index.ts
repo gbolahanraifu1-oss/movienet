@@ -37,5 +37,6 @@ router.use(badgesRouter);
 router.use(supportThreadRouter);
 router.use(requestsRouter);
 router.use(availabilityRouter);
+router.use(sitemapRouter);
 
 export default router;
