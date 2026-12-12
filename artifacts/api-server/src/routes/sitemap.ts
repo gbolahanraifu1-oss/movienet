@@ -1,79 +1,92 @@
 import { Router } from "express";
 
-interface SitemapItem {
-  id?: string | number;
-  slug?: string;
-}
-
-interface SitemapResponse {
-  header: (field: string, value: string) => unknown;
-  send: (body?: unknown) => unknown;
-  status: (code: number) => { end: () => unknown };
-}
-
 const router = Router();
-const BASE_URL = "https://movienet.dpdns.org";
+const BASE_URL = (process.env.PUBLIC_SITE_URL || "https://movienet.dpdns.org").replace(
+  /\/+$/,
+  ""
+);
+const TMDB_KEY = process.env.TMDB_API_KEY || process.env.VITE_TMDB_API_KEY || "";
 
-router.get("/sitemap.xml", async (_req: unknown, res: SitemapResponse) => {
-  try {
-    const staticRoutes = [
-      { path: "/", freq: "daily", priority: "1.0" },
-      { path: "/movies", freq: "daily", priority: "0.9" },
-      { path: "/series", freq: "daily", priority: "0.9" },
-      { path: "/anime", freq: "daily", priority: "0.9" },
-      { path: "/sports", freq: "hourly", priority: "0.9" },
-      { path: "/trending", freq: "daily", priority: "0.8" },
-      { path: "/calendar", freq: "daily", priority: "0.7" },
-    ];
+type UrlRow = { path: string; freq: string; priority: string };
 
-    let urls = staticRoutes
-      .map(
-        (r) => `
+const STATIC: UrlRow[] = [
+  { path: "/", freq: "daily", priority: "1.0" },
+  { path: "/movies", freq: "daily", priority: "0.9" },
+  { path: "/series", freq: "daily", priority: "0.9" },
+  { path: "/anime", freq: "daily", priority: "0.9" },
+  { path: "/trending", freq: "daily", priority: "0.8" },
+  { path: "/browse", freq: "daily", priority: "0.8" },
+  { path: "/sports", freq: "hourly", priority: "0.7" },
+  { path: "/calendar", freq: "daily", priority: "0.6" },
+  { path: "/about", freq: "monthly", priority: "0.4" },
+  { path: "/contact", freq: "monthly", priority: "0.4" },
+  { path: "/subscription", freq: "monthly", priority: "0.3" },
+];
+
+function urlXml(loc: string, freq: string, priority: string): string {
+  return `
   <url>
-    <loc>${BASE_URL}${r.path}</loc>
-    <changefreq>${r.freq}</changefreq>
-    <priority>${r.priority}</priority>
-  </url>`
-      )
-      .join("");
+    <loc>${loc}</loc>
+    <changefreq>${freq}</changefreq>
+    <priority>${priority}</priority>
+  </url>`;
+}
 
-    // Replace with your actual typed service/DB calls
-    const [movies, series, anime] = await Promise.allSettled([
-      Promise.resolve([] as SitemapItem[]), // e.g. getMovies()
-      Promise.resolve([] as SitemapItem[]), // e.g. getSeries()
-      Promise.resolve([] as SitemapItem[]), // e.g. getAnime()
+async function fetchPages(urlBase: string, pages: number): Promise<number[]> {
+  if (!TMDB_KEY) return [];
+  const ids: number[] = [];
+  const sep = urlBase.includes("?") ? "&" : "?";
+  for (let page = 1; page <= pages; page++) {
+    try {
+      const u = `${urlBase}${sep}api_key=${encodeURIComponent(TMDB_KEY)}&page=${page}`;
+      const r = await fetch(u, { signal: AbortSignal.timeout(12000) });
+      const d: any = await r.json().catch(() => ({}));
+      for (const item of d?.results || []) {
+        if (item?.id) ids.push(Number(item.id));
+      }
+    } catch {
+      break;
+    }
+  }
+  return ids;
+}
+
+/**
+ * GET /api/sitemap.xml
+ * Matches real app routes: /title/movie/:id, /title/tv/:id, /title/anime/:id
+ */
+router.get("/sitemap.xml", async (_req, res) => {
+  try {
+    let body = "";
+    for (const s of STATIC) {
+      body += urlXml(`${BASE_URL}${s.path}`, s.freq, s.priority);
+    }
+
+    const [movieIds, tvIds, animeIds] = await Promise.all([
+      fetchPages("https://api.themoviedb.org/3/movie/popular", 3),
+      fetchPages("https://api.themoviedb.org/3/tv/popular", 3),
+      fetchPages(
+        "https://api.themoviedb.org/3/discover/tv?with_genres=16&sort_by=popularity.desc",
+        2
+      ),
     ]);
 
-    const addItems = (
-      result: PromiseSettledResult<SitemapItem[]>,
-      type: string
-    ): string => {
-      if (result.status !== "fulfilled" || !Array.isArray(result.value)) {
-        return "";
-      }
-      return result.value
-        .map((item) => {
-          const slug = item.slug ?? item.id;
-          if (!slug) return "";
-          return `
-  <url>
-    <loc>${BASE_URL}/${type}/${slug}</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>`;
-        })
-        .join("");
-    };
-
-    urls += addItems(movies, "movies");
-    urls += addItems(series, "series");
-    urls += addItems(anime, "anime");
+    for (const id of movieIds) {
+      body += urlXml(`${BASE_URL}/title/movie/${id}`, "weekly", "0.7");
+    }
+    for (const id of tvIds) {
+      body += urlXml(`${BASE_URL}/title/tv/${id}`, "weekly", "0.7");
+    }
+    for (const id of animeIds) {
+      body += urlXml(`${BASE_URL}/title/anime/${id}`, "weekly", "0.65");
+    }
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${body}
 </urlset>`;
 
-    res.header("Content-Type", "application/xml");
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
     res.send(xml);
   } catch (err) {
     console.error("Sitemap error:", err);
