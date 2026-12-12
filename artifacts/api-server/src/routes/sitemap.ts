@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 
 const router = Router();
 const BASE_URL = (process.env.PUBLIC_SITE_URL || "https://movienet.dpdns.org").replace(
@@ -38,10 +38,16 @@ async function fetchPages(urlBase: string, pages: number): Promise<number[]> {
   const sep = urlBase.includes("?") ? "&" : "?";
   for (let page = 1; page <= pages; page++) {
     try {
-      const u = `${urlBase}${sep}api_key=${encodeURIComponent(TMDB_KEY)}&page=${page}`;
+      const u = `\( {urlBase} \){sep}api_key=\( {encodeURIComponent(TMDB_KEY)}&page= \){page}`;
       const r = await fetch(u, { signal: AbortSignal.timeout(12000) });
-      const d: any = await r.json().catch(() => ({}));
-      for (const item of d?.results || []) {
+      const text = await r.text();
+      let d: { results?: Array<{ id?: number }> } = {};
+      try {
+        d = JSON.parse(text) as { results?: Array<{ id?: number }> };
+      } catch {
+        d = {};
+      }
+      for (const item of d.results || []) {
         if (item?.id) ids.push(Number(item.id));
       }
     } catch {
@@ -51,15 +57,11 @@ async function fetchPages(urlBase: string, pages: number): Promise<number[]> {
   return ids;
 }
 
-/**
- * GET /api/sitemap.xml
- * Matches real app routes: /title/movie/:id, /title/tv/:id, /title/anime/:id
- */
-router.get("/sitemap.xml", async (_req, res) => {
+router.get("/sitemap.xml", async (_req: Request, res: Response): Promise<void> => {
   try {
     let body = "";
     for (const s of STATIC) {
-      body += urlXml(`${BASE_URL}${s.path}`, s.freq, s.priority);
+      body += urlXml(`\( {BASE_URL} \){s.path}`, s.freq, s.priority);
     }
 
     const [movieIds, tvIds, animeIds] = await Promise.all([
@@ -72,13 +74,13 @@ router.get("/sitemap.xml", async (_req, res) => {
     ]);
 
     for (const id of movieIds) {
-      body += urlXml(`${BASE_URL}/title/movie/${id}`, "weekly", "0.7");
+      body += urlXml(`\( {BASE_URL}/title/movie/ \){id}`, "weekly", "0.7");
     }
     for (const id of tvIds) {
-      body += urlXml(`${BASE_URL}/title/tv/${id}`, "weekly", "0.7");
+      body += urlXml(`\( {BASE_URL}/title/tv/ \){id}`, "weekly", "0.7");
     }
     for (const id of animeIds) {
-      body += urlXml(`${BASE_URL}/title/anime/${id}`, "weekly", "0.65");
+      body += urlXml(`\( {BASE_URL}/title/anime/ \){id}`, "weekly", "0.65");
     }
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
