@@ -2,19 +2,27 @@
 User-agent: *
 Allow: /
 
-# App / auth / admin (no value for search)
+# Public APIs the site needs to render
+Allow: /api/trending
+Allow: /api/announcements
+Allow: /api/movies
+Allow: /api/series
+Allow: /api/anime
+Allow: /api/search
+Allow: /api/calendar
+Allow: /api/sitemap.xml
+Allow: /api/health
+
+# Block private API
+Disallow: /api/
+
+# Admin / account (sign-in & sign-up are allowed above via Allow: /)
 Disallow: /admin
 Disallow: /admin/
-Disallow: /sign-in
-Disallow: /sign-in/
-Disallow: /sign-up
-Disallow: /sign-up/
 Disallow: /profile
 Disallow: /profile/
-Disallow: /api/
 Disallow: /download
 Disallow: /watch
 
-# Sitemaps (static + API)
 Sitemap: https://movienet.dpdns.org/sitemap.xml
 Sitemap: https://movienet.dpdns.org/api/sitemap.xml
