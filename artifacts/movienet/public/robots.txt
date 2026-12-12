@@ -1,2 +1,20 @@
+# MovieNet — https://movienet.dpdns.org
 User-agent: *
 Allow: /
+
+# App / auth / admin (no value for search)
+Disallow: /admin
+Disallow: /admin/
+Disallow: /sign-in
+Disallow: /sign-in/
+Disallow: /sign-up
+Disallow: /sign-up/
+Disallow: /profile
+Disallow: /profile/
+Disallow: /api/
+Disallow: /download
+Disallow: /watch
+
+# Sitemaps (static + API)
+Sitemap: https://movienet.dpdns.org/sitemap.xml
+Sitemap: https://movienet.dpdns.org/api/sitemap.xml
