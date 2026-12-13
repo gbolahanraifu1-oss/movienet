@@ -1,12 +1,18 @@
 /**
  * API-server Mongo cache (movies / series / anime — not sports)
  * Env: MONGODB_URI | MONGODB_URL | MONGO_URL, MONGODB_DB
+ *
+ * Uses createRequire so TypeScript does not need @types at compile time;
+ * still requires the `mongodb` package installed at runtime
+ * (add to artifacts/api-server/package.json dependencies).
  */
-import { MongoClient, Db } from "mongodb";
+import { createRequire } from "node:module";
 
-let client: MongoClient | null = null;
-let db: Db | null = null;
-let connecting: Promise<Db | null> | null = null;
+const require = createRequire(import.meta.url);
+
+let client: any = null;
+let db: any = null;
+let connecting: Promise<any> | null = null;
 let lastFailAt = 0;
 
 const COLS: Record<string, string> = {
@@ -16,20 +22,27 @@ const COLS: Record<string, string> = {
   other: "other",
 };
 
-export async function getMongoDb(): Promise<Db | null> {
-  const uri =
+function getUri(): string {
+  return (
     process.env.MONGODB_URI ||
     process.env.MONGODB_URL ||
     process.env.MONGO_URL ||
-    "";
+    ""
+  );
+}
+
+export async function getMongoDb(): Promise<any | null> {
+  const uri = getUri();
   if (!uri) return null;
-  // brief backoff after hard fail
   if (!db && Date.now() - lastFailAt < 5000) return null;
   if (db) return db;
   if (connecting) return connecting;
 
   connecting = (async () => {
     try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mongodb = require("mongodb") as { MongoClient: any };
+      const MongoClient = mongodb.MongoClient;
       client = new MongoClient(uri, {
         maxPoolSize: 5,
         serverSelectionTimeoutMS: 6000,
@@ -67,7 +80,8 @@ function normType(t: string) {
 }
 
 function buildStream(data: any, download: string | null, sourceType: string) {
-  let stream = data?.stream && typeof data.stream === "object" ? { ...data.stream } : null;
+  let stream =
+    data?.stream && typeof data.stream === "object" ? { ...data.stream } : null;
 
   if (stream && !stream.url && download) stream.url = download;
 
@@ -79,7 +93,6 @@ function buildStream(data: any, download: string | null, sourceType: string) {
     /\.m3u8(\?|$)/i.test(url);
   const isFile = /\.(mp4|mkv|webm)(\?|$)/i.test(url);
 
-  // Movies & series: prefer normal/hls-style stream when possible
   if (!stream && download) {
     if (isHls) {
       stream = {
@@ -88,24 +101,14 @@ function buildStream(data: any, download: string | null, sourceType: string) {
         referer: data?.referer || null,
         source: data?.source,
       };
-    } else if (sourceType === "anime" && isFile) {
-      // Anime: MP4/MKV = direct stream supported
+    } else if (isFile) {
       stream = {
         mode: "direct",
         url: download,
         referer: data?.referer || data?.stream?.referer || null,
         source: data?.source,
       };
-    } else if (isFile) {
-      // Movies/series file links still usable as direct for player
-      stream = {
-        mode: sourceType === "anime" ? "direct" : "direct",
-        url: download,
-        referer: data?.referer || null,
-        source: data?.source,
-      };
-    } else if (download) {
-      // Generic URL — treat as normal stream endpoint
+    } else {
       stream = {
         mode: "normal",
         url: download,
@@ -121,6 +124,8 @@ function buildStream(data: any, download: string | null, sourceType: string) {
     else stream.mode = "normal";
   }
 
+  // silence unused when sourceType only needed for future tuning
+  void sourceType;
   return stream;
 }
 
