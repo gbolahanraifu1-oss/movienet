@@ -3,7 +3,15 @@
  *   movie  → MOVIE_API_BASE / SCRAPER_API_URL / NKIRI_API_URL
  *   series → SERIES_API_BASE (fallback: movie base)
  *   anime  → ANIME_API_BASE  (fallback: movie base)
- *   sports → movie base
+ *   sports → movie base (no Mongo)
+ *
+ * Media flow for movie/series/anime:
+ *   1) Mongo cache hit → return stream/download immediately
+ *   2) else VPS scrape /api/download
+ *
+ * Stream modes from cache/VPS:
+ *   - hls / normal → player "normal" path
+ *   - direct (mp4/mkv) → used heavily for anime when file URL is stored
  *
  * Do NOT force http→https (Spaceify HTTP :port must stay http).
  */
@@ -120,17 +128,28 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
     stream = {
       mode: "direct",
       url: download,
-      referer: data?.stream?.referer || "https://thenkiri.com/",
+      referer: data?.stream?.referer || data?.referer || "https://thenkiri.com/",
       source: data?.source,
     };
   }
+  // Non-HLS, non-file URL → normal stream (movies/series player path)
+  if (!stream && download) {
+    stream = {
+      mode: data?.mode || "normal",
+      url: download,
+      referer: data?.referer || null,
+      source: data?.source,
+    };
+  }
+  const resolvedMode =
+    (stream && stream.mode) || data?.mode || (download ? "normal" : null);
   return {
     success: true,
     ok: true,
     title: data?.title || fallbackTitle,
     source: data?.source || null,
     type: data?.type || null,
-    mode: data?.mode || null,
+    mode: resolvedMode,
     download,
     downloadInfo: data?.downloadInfo || (download ? { url: download } : null),
     stream,
@@ -139,6 +158,7 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
     episode: data?.episode,
     season: data?.season,
     cached: data?.cached,
+    mongo: data?.mongo,
     message: data?.message,
   };
 }
@@ -157,6 +177,48 @@ export function registerMedia(app: any): void {
     if (!q && !tmdb) {
       res.status(400).json({ success: false, error: "Missing q or tmdb" });
       return;
+    }
+
+    // Mongo fast path — movies / series / anime only (sports stays VPS-only)
+    if (source !== "sports" && q) {
+      try {
+        const { findCachedMedia } = await import("./mongoCache.js");
+        const hit = await findCachedMedia({
+          title: q,
+          source,
+          season,
+          episode,
+        });
+        if (hit) {
+          const payload = normalizePayload(
+            {
+              success: true,
+              ...(hit.data || {}),
+              download: hit.download,
+              stream: hit.stream,
+              mode: hit.mode,
+              cached: true,
+              mongo: true,
+              source: hit.source,
+            },
+            q
+          );
+          (payload as any).mongo = true;
+          (payload as any).cached = true;
+          if (payload.download && typeof payload.download === "string") {
+            const fn = String(payload.title || q || "video")
+              .replace(/[^\w.\-]+/g, "_")
+              .slice(0, 80);
+            (payload as any).proxyDownload =
+              `/api/proxy-download?url=${encodeURIComponent(payload.download)}&filename=${encodeURIComponent(fn + ".mp4")}`;
+          }
+          res.json(payload);
+          return;
+        }
+      } catch (e: any) {
+        // Mongo optional — fall through to VPS
+        console.warn("[media] mongo fast path", e?.message || e);
+      }
     }
 
     try {
