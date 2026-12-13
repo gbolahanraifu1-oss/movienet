@@ -1,6 +1,6 @@
 {
-  "installCommand": "npm i -g pnpm && pnpm install --no-frozen-lockfile --filter @workspace/movienet... --config.registry=https://registry.npmjs.org/",
-  "buildCommand": "pnpm -w run typecheck:libs && pnpm --filter @workspace/movienet run build && rm -rf dist && cp -R artifacts/movienet/dist dist",
+  "installCommand": "npx -y pnpm@10 install --no-frozen-lockfile --config.registry=https://registry.npmjs.org/",
+  "buildCommand": "npx -y pnpm@10 -w run typecheck:libs && npx -y pnpm@10 --filter @workspace/movienet run build && rm -rf dist && cp -R artifacts/movienet/dist dist",
   "outputDirectory": "dist",
   "framework": null,
   "functions": {
