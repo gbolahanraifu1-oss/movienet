@@ -171,7 +171,15 @@ export async function findCachedMedia(opts: {
 
   const doc = await col.findOne(q, { sort: { updatedAt: -1 } });
   if (!doc) return null;
-  if (doc.expires && new Date(doc.expires).getTime() < Date.now()) return null;
+
+  const now = Date.now();
+  // Soft cache expiry (whole entry)
+  if (doc.expires && new Date(doc.expires).getTime() < now) return null;
+  // Direct CDN links expire ~12h — treat as miss so /api/media falls through to VPS re-scrape
+  if (doc.linkExpires && new Date(doc.linkExpires).getTime() < now) return null;
+  // Also respect linkExpires nested in data if present
+  const nestedExp = doc.data?.linkExpires ?? doc.data?.expires;
+  if (nestedExp && new Date(nestedExp).getTime() < now) return null;
 
   const data = doc.data || {};
   const download =
