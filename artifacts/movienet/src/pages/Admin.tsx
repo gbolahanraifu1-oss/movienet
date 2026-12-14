@@ -543,6 +543,42 @@ export function Admin() {
                 <Square className="w-4 h-4" /> Stop all
               </button>
             </div>
+              <div className="flex flex-wrap gap-2 mt-3">
+                <button
+                  type="button"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30"
+                  onClick={async () => {
+                    try {
+                      const d = await api("/api/admin/crawler/expire-links", { method: "POST", body: JSON.stringify({ type: "series" }) });
+                      alert(`Expire links: ${JSON.stringify(d)}`);
+                      loadCrawl();
+                    } catch (e: any) {
+                      alert(e?.message || "expire failed");
+                    }
+                  }}
+                >
+                  Clear expired directs (series)
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+                  onClick={async () => {
+                    try {
+                      const d = await api("/api/admin/crawler/refresh-expired", {
+                        method: "POST",
+                        body: JSON.stringify({ type: "series", limit: 100 }),
+                      });
+                      alert(`Refresh expired started: ${JSON.stringify(d)}`);
+                      loadCrawl();
+                    } catch (e: any) {
+                      alert(e?.message || "refresh failed");
+                    }
+                  }}
+                >
+                  Refresh expired links (series)
+                </button>
+              </div>
+
 
             <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4">
               <p className="text-sm font-semibold mb-3">Combined cache</p>
