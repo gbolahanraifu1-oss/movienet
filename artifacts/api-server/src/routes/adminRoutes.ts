@@ -607,3 +607,42 @@ ${safeMsg.slice(0, 1800)}`,
 
 export default router;
 
+/** POST /api/admin/crawler/expire-links — series VPS strip dead directs */
+router.post("/admin/crawler/expire-links", requireAdmin, async (req: any, res: any) => {
+  try {
+    let type = String(req.body?.type || "series").toLowerCase();
+    if (type === "series") type = "tv";
+    const secret = vpsSecret();
+    if (!secret) {
+      res.status(500).json({ error: "API_SECRET / VPS_SECRET not configured" });
+      return;
+    }
+    const q = `/admin/expire-links?secret=${encodeURIComponent(secret)}`;
+    const { ok, status, data, base } = await vpsFetch(q, type);
+    res.status(ok ? 200 : status || 502).json({ ...(data || {}), routedTo: base });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+/** POST /api/admin/crawler/refresh-expired — pause crawl, refresh directs, auto-resume */
+router.post("/admin/crawler/refresh-expired", requireAdmin, async (req: any, res: any) => {
+  try {
+    let type = String(req.body?.type || "series").toLowerCase();
+    if (type === "series") type = "tv";
+    const limit = Math.min(500, Math.max(1, Number(req.body?.limit || 100) || 100));
+    const secret = vpsSecret();
+    if (!secret) {
+      res.status(500).json({ error: "API_SECRET / VPS_SECRET not configured" });
+      return;
+    }
+    const q =
+      `/admin/refresh-expired?secret=${encodeURIComponent(secret)}` +
+      `&limit=${encodeURIComponent(String(limit))}`;
+    const { ok, status, data, base } = await vpsFetch(q, type);
+    res.status(ok ? 200 : status || 502).json({ ...(data || {}), routedTo: base });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
