@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/react";
 import { Bell, BellRing, Loader2, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,13 @@ type Props = {
   onFound?: () => void;
 };
 
+function normType(t: string) {
+  const x = String(t || "movie").toLowerCase();
+  if (x === "tv" || x === "series") return "series";
+  if (x === "anime") return "anime";
+  return "movie";
+}
+
 export function RequestBell({
   contentId,
   contentType,
@@ -26,16 +33,73 @@ export function RequestBell({
   className,
   onFound,
 }: Props) {
-  const { isSignedIn, getToken } = useAuth();
+  const { isSignedIn, isLoaded, getToken } = useAuth();
   const { toast } = useToast();
+  const type = normType(contentType);
+
   const [busy, setBusy] = useState(false);
+  const [hydrating, setHydrating] = useState(true);
   const [done, setDone] = useState(false);
   const [found, setFound] = useState(false);
-  const [count, setCount] = useState<number | null>(null);
+  const [count, setCount] = useState<number>(0);
   const [ring, setRing] = useState(false);
 
+  // Load live count + whether this user already requested (survives navigation)
+  useEffect(() => {
+    let cancelled = false;
+    const id = String(contentId || "").trim();
+    if (!id) {
+      setHydrating(false);
+      return;
+    }
+
+    (async () => {
+      setHydrating(true);
+      try {
+        // Public count
+        const cr = await fetch(
+          `/api/requests/count?contentId=${encodeURIComponent(id)}&type=${encodeURIComponent(type)}`
+        );
+        const cd = await cr.json().catch(() => ({}));
+        if (!cancelled && typeof cd.count === "number") {
+          setCount(cd.count);
+        }
+
+        // User already requested?
+        if (isLoaded && isSignedIn) {
+          try {
+            const token = await getToken?.();
+            const mr = await fetch("/api/requests/me", {
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
+            });
+            const md = await mr.json().catch(() => ({}));
+            const items: any[] = Array.isArray(md?.items) ? md.items : [];
+            const mine = items.some(
+              (it) =>
+                String(it.contentId) === id &&
+                normType(it.contentType || it.type) === type
+            );
+            if (!cancelled && mine) {
+              setDone(true);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+      } catch {
+        /* ignore */
+      } finally {
+        if (!cancelled) setHydrating(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [contentId, type, isSignedIn, isLoaded, getToken]);
+
   const onRequest = useCallback(async () => {
-    if (busy || done) return;
+    if (busy || done || found) return;
     if (!isSignedIn) {
       toast({
         title: "Sign in required",
@@ -56,7 +120,7 @@ export function RequestBell({
         },
         body: JSON.stringify({
           contentId,
-          contentType,
+          contentType: type,
           title,
           posterUrl: posterUrl || null,
           season,
@@ -77,11 +141,13 @@ export function RequestBell({
         });
         onFound?.();
       } else {
+        const next =
+          typeof d.requestCount === "number" ? d.requestCount : Math.max(1, count + 1);
+        setCount(next);
         setDone(true);
-        setCount(typeof d.requestCount === "number" ? d.requestCount : 1);
         toast({
           title: "Request sent",
-          description: `${title} — ${d.requestCount || 1} request(s).`,
+          description: `${title} — ${next} request${next === 1 ? "" : "s"}.`,
         });
       }
     } catch (e: any) {
@@ -98,28 +164,48 @@ export function RequestBell({
   }, [
     busy,
     done,
+    found,
     isSignedIn,
     getToken,
     contentId,
-    contentType,
+    type,
     title,
     posterUrl,
     season,
     episode,
+    count,
     toast,
     onFound,
   ]);
+
+  if (hydrating) {
+    return (
+      <Button
+        type="button"
+        disabled
+        className={
+          className ||
+          "w-full h-12 text-lg font-bold bg-zinc-800 text-zinc-400"
+        }
+      >
+        <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+        Loading…
+      </Button>
+    );
+  }
 
   return (
     <Button
       type="button"
       onClick={onRequest}
-      disabled={busy || done}
+      disabled={busy || done || found}
       className={
         className ||
         (found
           ? "w-full h-12 text-lg font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
-          : "w-full h-12 text-lg font-bold bg-amber-500 hover:bg-amber-400 text-black shadow-lg shadow-amber-500/20")
+          : done
+            ? "w-full h-12 text-lg font-bold bg-amber-600/90 text-black cursor-default"
+            : "w-full h-12 text-lg font-bold bg-amber-500 hover:bg-amber-400 text-black shadow-lg shadow-amber-500/20")
       }
     >
       {busy ? (
@@ -135,12 +221,12 @@ export function RequestBell({
       ) : done ? (
         <>
           <BellRing className={`w-5 h-5 mr-2 ${ring ? "animate-bounce" : ""}`} />
-          {count != null ? `Requested · ${count}` : "Requested"}
+          Requested · {count > 0 ? count : 1}
         </>
       ) : (
         <>
           <Bell className={`w-5 h-5 mr-2 ${ring ? "animate-bounce" : ""}`} />
-          Request this title
+          {count > 0 ? `Request this title · ${count}` : "Request this title"}
         </>
       )}
     </Button>
