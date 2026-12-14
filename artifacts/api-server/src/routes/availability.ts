@@ -40,6 +40,7 @@ function normalizeSource(raw: string | null | undefined): string {
   const s = String(raw || "movie").toLowerCase().trim();
   if (s === "anime" || s === "animepahe") return "anime";
   if (s === "series" || s === "tv" || s === "o2") return "series";
+  if (s === "sports" || s === "sport") return "sports";
   return "movie";
 }
 
@@ -100,6 +101,26 @@ router.get("/availability", async (req: any, res: any) => {
     res.status(400).json({ available: false, error: "Missing title (q)" });
     return;
   }
+
+  // 1) Mongo first (movies / series / anime)
+  if (source !== "sports") {
+    try {
+      const { findCachedMedia } = await import("../lib/mongoCache.js");
+      const hit = await findCachedMedia({ title: q, source, season, episode });
+      if (hit) {
+        res.json({
+          available: true,
+          cached: true,
+          mongo: true,
+          source,
+        });
+        return;
+      }
+    } catch (e: any) {
+      console.warn("[availability] mongo", e?.message);
+    }
+  }
+
   if (!base) {
     res.json({ available: false, error: "Scraper base not configured", source });
     return;
