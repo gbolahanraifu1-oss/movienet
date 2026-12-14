@@ -372,8 +372,7 @@ export function registerMedia(app: any): void {
       const body: any = upstream.body;
       if (body && typeof body.getReader === "function") {
         const { Readable } = await import("node:stream");
-        // @ts-expect-error web stream to node
-        Readable.fromWeb(body).pipe(res);
+        (Readable as any).fromWeb(body).pipe(res);
       } else {
         const buf = Buffer.from(await upstream.arrayBuffer());
         res.end(buf);
@@ -449,8 +448,7 @@ export function registerMedia(app: any): void {
       const body: any = upstream.body;
       if (body && typeof body.getReader === "function") {
         const { Readable } = await import("node:stream");
-        // @ts-expect-error web stream to node
-        Readable.fromWeb(body).pipe(res);
+        (Readable as any).fromWeb(body).pipe(res);
       } else {
         const buf = Buffer.from(await upstream.arrayBuffer());
         res.end(buf);
