@@ -304,11 +304,162 @@ export function registerMedia(app: any): void {
       res.status(400).json({ success: false, error: "Missing or invalid url" });
       return;
     }
+    // Same-origin HTTPS proxy — browser never hits CDN cert or mixed-content VPS http
     const playUrl =
-      `${base}/stream?url=${encodeURIComponent(raw)}` +
-      (SECRET ? `&secret=${encodeURIComponent(SECRET)}` : "") +
-      `&referer=${encodeURIComponent(referer)}`;
+      `/api/stream-proxy?url=${encodeURIComponent(raw)}` +
+      `&referer=${encodeURIComponent(referer)}` +
+      `&source=${encodeURIComponent(source)}`;
     res.json({ success: true, playUrl, referer, routedTo: base });
+  });
+
+  /**
+   * GET /api/stream-proxy?url=&referer=&source=
+   * Pipes remote media for playback (Content-Disposition: inline).
+   */
+  app.get("/api/stream-proxy", async (req: any, res: any): Promise<void> => {
+    const raw = String(req.query?.url || "").trim();
+    const referer = String(req.query?.referer || "https://megaplay.buzz/").trim();
+    const source = normalizeSource(req.query?.source || "movie");
+    if (!raw || !/^https?:\/\//i.test(raw)) {
+      res.status(400).json({ success: false, error: "Missing or invalid url" });
+      return;
+    }
+    try {
+      const base = scraperFor(source);
+      // Prefer VPS stream (handles host headers); fallback fetch direct
+      let upstream: any = null;
+      if (base) {
+        const vpsUrl =
+          `${base}/stream?url=${encodeURIComponent(raw)}` +
+          (SECRET ? `&secret=${encodeURIComponent(SECRET)}` : "") +
+          `&referer=${encodeURIComponent(referer)}`;
+        try {
+          upstream = await fetch(vpsUrl, {
+            headers: { "User-Agent": "Mozilla/5.0", Referer: referer },
+            signal: AbortSignal.timeout(120000),
+            redirect: "follow",
+          } as any);
+        } catch {
+          upstream = null;
+        }
+      }
+      if (!upstream || !upstream.ok) {
+        upstream = await fetch(raw, {
+          headers: {
+            "User-Agent": "Mozilla/5.0",
+            Referer: referer,
+            Accept: "*/*",
+          },
+          signal: AbortSignal.timeout(120000),
+          redirect: "follow",
+        } as any);
+      }
+      if (!upstream || !upstream.ok) {
+        res.status(upstream?.status || 502).json({
+          success: false,
+          error: "Upstream stream failed",
+        });
+        return;
+      }
+      const ct = upstream.headers.get("content-type") || "video/mp4";
+      res.setHeader("Content-Type", ct);
+      res.setHeader("Content-Disposition", "inline");
+      res.setHeader("Cache-Control", "public, max-age=300");
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      const len = upstream.headers.get("content-length");
+      if (len) res.setHeader("Content-Length", len);
+      res.status(200);
+      const body: any = upstream.body;
+      if (body && typeof body.getReader === "function") {
+        const { Readable } = await import("node:stream");
+        // @ts-expect-error web stream to node
+        Readable.fromWeb(body).pipe(res);
+      } else {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.end(buf);
+      }
+    } catch (e: any) {
+      if (!res.headersSent) {
+        res.status(502).json({ success: false, error: e?.message || "stream proxy failed" });
+      }
+    }
+  });
+
+  /**
+   * GET /api/proxy-download?url=&filename=
+   * Forces download (attachment) — not inline play.
+   */
+  app.get("/api/proxy-download", async (req: any, res: any): Promise<void> => {
+    const raw = String(req.query?.url || "").trim();
+    const filename = String(req.query?.filename || "video.mp4")
+      .replace(/[^\w.\-]+/g, "_")
+      .slice(0, 120) || "video.mp4";
+    const referer = String(req.query?.referer || "https://megaplay.buzz/").trim();
+    const source = normalizeSource(req.query?.source || "movie");
+    if (!raw || !/^https?:\/\//i.test(raw)) {
+      res.status(400).json({ success: false, error: "Missing or invalid url" });
+      return;
+    }
+    try {
+      const base = scraperFor(source);
+      let upstream: any = null;
+      if (base) {
+        const vpsUrl =
+          `${base}/stream?url=${encodeURIComponent(raw)}` +
+          (SECRET ? `&secret=${encodeURIComponent(SECRET)}` : "") +
+          `&referer=${encodeURIComponent(referer)}`;
+        try {
+          upstream = await fetch(vpsUrl, {
+            headers: { "User-Agent": "Mozilla/5.0", Referer: referer },
+            signal: AbortSignal.timeout(120000),
+            redirect: "follow",
+          } as any);
+        } catch {
+          upstream = null;
+        }
+      }
+      if (!upstream || !upstream.ok) {
+        upstream = await fetch(raw, {
+          headers: {
+            "User-Agent": "Mozilla/5.0",
+            Referer: referer,
+            Accept: "*/*",
+          },
+          signal: AbortSignal.timeout(120000),
+          redirect: "follow",
+        } as any);
+      }
+      if (!upstream || !upstream.ok) {
+        res.status(upstream?.status || 502).json({
+          success: false,
+          error: "Upstream download failed",
+        });
+        return;
+      }
+      const ct = upstream.headers.get("content-type") || "application/octet-stream";
+      res.setHeader("Content-Type", ct);
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${filename.replace(/"/g, "")}"`
+      );
+      res.setHeader("Cache-Control", "no-store");
+      const len = upstream.headers.get("content-length");
+      if (len) res.setHeader("Content-Length", len);
+      res.status(200);
+      const body: any = upstream.body;
+      if (body && typeof body.getReader === "function") {
+        const { Readable } = await import("node:stream");
+        // @ts-expect-error web stream to node
+        Readable.fromWeb(body).pipe(res);
+      } else {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.end(buf);
+      }
+    } catch (e: any) {
+      if (!res.headersSent) {
+        res.status(502).json({ success: false, error: e?.message || "proxy download failed" });
+      }
+    }
   });
 
   app.get("/api/nkiri", async (req: any, res: any): Promise<void> => {
