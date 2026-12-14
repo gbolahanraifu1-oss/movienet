@@ -62,19 +62,22 @@ function isDirectFile(url: string): boolean {
   return /\.(mp4|webm|mkv|mov)(\?|$)/i.test(url);
 }
 
-function buildPlayUrl(streamUrl: string, referer: string): { playUrl: string; type: string } {
+function buildPlayUrl(
+  streamUrl: string,
+  referer: string,
+  source = "movie"
+): { playUrl: string; type: string; directFile: boolean } {
   const secure = secureUrl(streamUrl);
-  // Direct MP4: play HTTPS CDN URL in player (no hidenplay)
-  if (isDirectFile(secure)) {
-    return { playUrl: secure, type: "video/mp4" };
-  }
-  // HLS / other: ask our API for a playable URL (routes to correct VPS)
+  const directFile = isDirectFile(secure || streamUrl);
+  // ALWAYS proxy via API → VPS /stream (avoids CDN ERR_CERT_DATE_INVALID in browser)
   const params = new URLSearchParams();
   params.set("url", secure || streamUrl);
-  params.set("referer", referer || "https://iptv-org.github.io/");
+  params.set("referer", referer || "https://megaplay.buzz/");
+  params.set("source", source);
   return {
     playUrl: `/api/play-hls?${params.toString()}`,
-    type: "application/x-mpegURL",
+    type: directFile ? "video/mp4" : "application/x-mpegURL",
+    directFile,
   };
 }
 
@@ -176,7 +179,8 @@ export function WatchPage() {
           return;
         }
 
-        const { playUrl, type: mime } = buildPlayUrl(streamUrl, referer);
+        const scraperSrc = isAnime ? "anime" : isSeries ? "series" : isSports ? "sports" : "movie";
+        const { playUrl, type: mime, directFile } = buildPlayUrl(streamUrl, referer, scraperSrc);
         // play-hls returns JSON with playUrl — resolve if needed
         let finalPlay = playUrl;
         let finalMime = mime;
@@ -184,16 +188,18 @@ export function WatchPage() {
           try {
             const pr = await fetch(playUrl);
             const pj = await pr.json().catch(() => ({}));
-            if (pj?.playUrl) finalPlay = secureUrl(String(pj.playUrl));
-            else if (isDirectFile(streamUrl)) {
-              finalPlay = secureUrl(streamUrl);
-              finalMime = "video/mp4";
+            if (pj?.playUrl) {
+              // VPS stream proxy URL — same-origin path or http VPS; prefer as-is for /stream
+              finalPlay = String(pj.playUrl);
+              if (directFile) finalMime = "video/mp4";
+            } else {
+              throw new Error(pj?.error || "No playable URL from proxy");
             }
-          } catch {
-            if (isDirectFile(streamUrl)) {
-              finalPlay = secureUrl(streamUrl);
-              finalMime = "video/mp4";
-            }
+          } catch (proxyErr: any) {
+            console.warn("[watch] proxy resolve failed", proxyErr?.message || proxyErr);
+            throw new Error(
+              "Stream proxy failed. The file host may be down or blocked — try Download or another episode."
+            );
           }
         }
 
