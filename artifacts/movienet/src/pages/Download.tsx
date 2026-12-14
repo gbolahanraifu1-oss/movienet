@@ -163,11 +163,24 @@ export function DownloadPage() {
       if (!isSignedIn) recordGuestDownload();
       setStatus("done");
 
-      // Auto-open real link (same as Copy / Open download)
       try {
-        openDirect(direct);
+        const fn = safeFilename(
+          episode
+            ? `${cleanTitle}.S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
+            : cleanTitle
+        );
+        const proxy =
+          (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
+          `/api/proxy-download?url=${encodeURIComponent(direct)}&filename=${encodeURIComponent(fn)}&source=${encodeURIComponent(scraperSource)}`;
+        const a = document.createElement("a");
+        a.href = proxy;
+        a.setAttribute("download", fn);
+        a.rel = "noopener";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
       } catch {
-        /* user can tap button */
+        /* user can tap Download file */
       }
     } catch {
       setStatus("error");
@@ -178,7 +191,19 @@ export function DownloadPage() {
   function handleOpenDownload(e?: React.MouseEvent) {
     e?.preventDefault();
     if (!finalUrl) return;
-    openDirect(finalUrl);
+    const fn = safeFilename(
+      episode
+        ? `${cleanTitle}.S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
+        : cleanTitle
+    );
+    const proxy = `/api/proxy-download?url=${encodeURIComponent(finalUrl)}&filename=${encodeURIComponent(fn)}&source=${encodeURIComponent(scraperSource)}`;
+    const a = document.createElement("a");
+    a.href = proxy;
+    a.setAttribute("download", fn);
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   async function handleCopy() {
