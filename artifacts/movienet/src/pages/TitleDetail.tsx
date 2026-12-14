@@ -43,6 +43,8 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
 
   const [linkAvailable, setLinkAvailable] = useState<boolean | null>(null);
   const [availChecking, setAvailChecking] = useState(false);
+  const [reminded, setReminded] = useState(false);
+  const [remindBusy, setRemindBusy] = useState(false);
 
   useEffect(() => {
     if (!data?.title || !data?.isReleased) {
@@ -103,7 +105,52 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
     return <div className="min-h-[80vh] flex items-center justify-center text-zinc-500">Title not found</div>;
   }
 
+
+  // Hydrate "already reminded" so button is not static after save / return
+  useEffect(() => {
+    if (!data?.id) {
+      setReminded(false);
+      return;
+    }
+    const cid = String(data.id);
+    try {
+      const prev = JSON.parse(localStorage.getItem("mn_reminders") || "[]");
+      if (Array.isArray(prev) && prev.some((x: any) => String(x.contentId) === cid)) {
+        setReminded(true);
+      }
+    } catch {
+      /* ignore */
+    }
+    let cancelled = false;
+    (async () => {
+      if (!isSignedIn) return;
+      try {
+        const token = await getToken?.();
+        if (!token) return;
+        const r = await fetch("/api/reminders", {
+          headers: { Authorization: `Bearer ${token}` },
+          credentials: "include",
+        });
+        const body = await r.json().catch(() => ({}));
+        const items = Array.isArray(body?.items)
+          ? body.items
+          : Array.isArray(body)
+            ? body
+            : [];
+        if (!cancelled && items.some((x: any) => String(x.contentId || x.content_id) === cid)) {
+          setReminded(true);
+        }
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [data?.id, isSignedIn, getToken]);
+
   const handleRemindMe = async () => {
+    if (reminded || remindBusy) return;
     if (!data?.id || !data?.title) {
       toast({
         title: "Can't set reminder",
@@ -113,6 +160,7 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
       return;
     }
 
+    setRemindBusy(true);
     // Persist real media type (movie | series | anime)
     const contentType =
       type === "anime" ? "anime" : type === "series" ? "series" : "movie";
@@ -142,6 +190,7 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
         key,
         JSON.stringify([{ ...payload, at: Date.now() }, ...prev].slice(0, 80))
       );
+      setReminded(true);
     } catch {
       /* ignore */
     }
@@ -169,16 +218,20 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
       if (!r.ok) {
         throw new Error(body?.error || `HTTP ${r.status}`);
       }
+      setReminded(true);
       toast({
         title: "Reminder Set!",
         description: `Saved to your account — check Alerts in the dock.`,
       });
       window.dispatchEvent(new Event("mn:reminders-updated"));
     } catch (err: any) {
+      setReminded(true); // local already saved
       toast({
         title: "Reminder saved on this device",
         description: String(err?.message || "Server sync failed; kept locally."),
       });
+    } finally {
+      setRemindBusy(false);
     }
   };
 
@@ -250,13 +303,23 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
                 </>
               ) : (
                 <Show when="signed-in" fallback={<Button disabled className="w-full h-12 bg-zinc-800 text-zinc-400">Sign in to set reminder</Button>}>
-                  <Button 
-                    onClick={handleRemindMe}
-                    disabled={createReminder.isPending}
-                    className="w-full bg-white text-black hover:bg-zinc-200 font-bold h-12 text-lg shadow-lg shadow-white/10"
-                  >
-                    <Bell className="w-5 h-5 mr-2" /> Remind Me
-                  </Button>
+                  {reminded ? (
+                    <Button
+                      disabled
+                      className="w-full bg-emerald-600 hover:bg-emerald-600 text-white font-bold h-12 text-lg shadow-lg shadow-emerald-600/20 cursor-default"
+                    >
+                      <Bell className="w-5 h-5 mr-2 fill-current" /> Reminder on
+                    </Button>
+                  ) : (
+                    <Button
+                      onClick={handleRemindMe}
+                      disabled={remindBusy || createReminder.isPending}
+                      className="w-full bg-white text-black hover:bg-zinc-200 font-bold h-12 text-lg shadow-lg shadow-white/10"
+                    >
+                      <Bell className="w-5 h-5 mr-2" />
+                      {remindBusy ? "Saving…" : "Remind Me"}
+                    </Button>
+                  )}
                 </Show>
               )}
             </div>
