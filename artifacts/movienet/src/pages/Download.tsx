@@ -119,6 +119,42 @@ export function DownloadPage() {
     return () => clearInterval(t);
   }, [status]);
 
+
+  async function safeProxyDownload(proxyUrl: string, filename: string) {
+    const r = await fetch(proxyUrl, { credentials: "include" });
+    const ct = (r.headers.get("content-type") || "").toLowerCase();
+    if (!r.ok || ct.includes("application/json") || ct.includes("text/html")) {
+      let msg = "Download failed — link may have expired.";
+      try {
+        if (ct.includes("json")) {
+          const j = await r.json();
+          msg = j?.message || j?.error || msg;
+        }
+      } catch {
+        /* ignore */
+      }
+      throw new Error(msg);
+    }
+    const blob = await r.blob();
+    if ((blob.type || "").includes("html") || blob.size < 2000) {
+      // tiny body is almost never a 500MB film
+      const text = await blob.text().catch(() => "");
+      if (/<html|create download link|downloadwella/i.test(text) || blob.size < 2000) {
+        throw new Error(
+          "Host returned a webpage, not a video file. Direct link expired — try Request or refresh cache."
+        );
+      }
+    }
+    const obj = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = obj;
+    a.download = filename.endsWith(".mp4") ? filename : filename + ".mp4";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(obj), 4000);
+  }
+
   async function runPrepare() {
     setStatus("preparing");
     setErrorMsg("");
@@ -171,16 +207,18 @@ export function DownloadPage() {
         );
         const proxy =
           (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
-          `/api/proxy-download?url=${encodeURIComponent(direct)}&filename=${encodeURIComponent(fn)}&source=${encodeURIComponent(scraperSource)}`;
-        const a = document.createElement("a");
-        a.href = proxy;
-        a.setAttribute("download", fn);
-        a.rel = "noopener";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      } catch {
-        /* user can tap Download file */
+          `/api/proxy-download?url=${encodeURIComponent(direct)}&filename=${encodeURIComponent(fn + ".mp4")}&source=${encodeURIComponent(scraperSource)}`;
+        await safeProxyDownload(proxy, fn + ".mp4");
+      } catch (e: any) {
+        // Direct file not available — open host page (Create download link)
+        if (direct) {
+          setStatus("done");
+          setErrorMsg("");
+          openDirect(direct);
+        } else {
+          setErrorMsg(e?.message || "Download failed — link may have expired.");
+          setStatus("error");
+        }
       }
     } catch {
       setStatus("error");
@@ -191,19 +229,20 @@ export function DownloadPage() {
   function handleOpenDownload(e?: React.MouseEvent) {
     e?.preventDefault();
     if (!finalUrl) return;
-    const fn = safeFilename(
-      episode
-        ? `${cleanTitle}.S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
-        : cleanTitle
-    );
-    const proxy = `/api/proxy-download?url=${encodeURIComponent(finalUrl)}&filename=${encodeURIComponent(fn)}&source=${encodeURIComponent(scraperSource)}`;
-    const a = document.createElement("a");
-    a.href = proxy;
-    a.setAttribute("download", fn);
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    void (async () => {
+      try {
+        const fn = safeFilename(
+          episode
+            ? `${cleanTitle}.S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
+            : cleanTitle
+        );
+        const proxy = `/api/proxy-download?url=${encodeURIComponent(finalUrl)}&filename=${encodeURIComponent(fn + ".mp4")}&source=${encodeURIComponent(scraperSource)}`;
+        await safeProxyDownload(proxy, fn + ".mp4");
+      } catch {
+        // Fallback: host landing page (Create download link) so user still gets a path
+        openDirect(finalUrl);
+      }
+    })();
   }
 
   async function handleCopy() {
