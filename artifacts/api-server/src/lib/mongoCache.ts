@@ -148,12 +148,13 @@ function isExpired(doc: any): boolean {
     const t = new Date(v).getTime();
     return Number.isFinite(t) ? t : null;
   };
+  // ONLY direct-link expiry kills the hit (CDN ~12h).
+  // Soft entry `expires` must NOT hide a still-present download — that caused
+  // Spider-Man etc. to miss Mongo while VPS was down (expires Dec 13, still has URL).
   for (const v of [doc?.linkExpires, doc?.data?.linkExpires]) {
     const ms = asMs(v);
     if (ms != null && ms > 0 && ms < now) return true;
   }
-  const exp = asMs(doc?.expires);
-  if (exp != null && exp > 0 && exp < now) return true;
   return false;
 }
 
