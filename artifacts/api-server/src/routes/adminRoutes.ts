@@ -656,3 +656,34 @@ router.get("/admin/mongo-status", requireAdmin, async (_req: any, res: any) => {
     res.status(500).json({ ok: false, configured: false, error: e.message });
   }
 });
+
+router.get("/admin/mongo-status", requireAdmin, async (_req: any, res: any) => {
+  try {
+    const { pingMongo } = await import("../lib/mongoCache.js");
+    const r = await pingMongo();
+    res.json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, configured: false, error: e.message });
+  }
+});
+
+router.get("/admin/mongo-logs", requireAdmin, async (req: any, res: any) => {
+  try {
+    const { listMediaLogs } = await import("../lib/mongoCache.js");
+    const limit = Math.min(200, Number(req.query?.limit) || 80);
+    const logs = await listMediaLogs(limit);
+    res.json({ ok: true, logs });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e.message, logs: [] });
+  }
+});
+
+router.post("/admin/mongo-clear-expired", requireAdmin, async (_req: any, res: any) => {
+  try {
+    const { clearExpiredDirects } = await import("../lib/mongoCache.js");
+    const r = await clearExpiredDirects();
+    res.json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
