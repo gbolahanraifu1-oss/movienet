@@ -82,6 +82,13 @@ export function Admin() {
   const [level, setLevel] = useState("info");
   const [placement, setPlacement] = useState<"center" | "top">("center");
   const [crawl, setCrawl] = useState<CrawlerStatus | null>(null);
+  const [mongoStatus, setMongoStatus] = useState<{
+    ok?: boolean;
+    configured?: boolean;
+    counts?: Record<string, number>;
+    error?: string | null;
+    db?: string;
+  } | null>(null);
   const [pages, setPages] = useState(3);
   const [startPages, setStartPages] = useState({ movie: "", tv: "", anime: "" });
   const [seriesCatalog, setSeriesCatalog] = useState<
@@ -131,6 +138,12 @@ export function Admin() {
   }, [api, isLoaded, isSignedIn, userId]);
 
   const loadCrawl = useCallback(async () => {
+    try {
+      const m = await api("/api/admin/mongo-status");
+      setMongoStatus(m);
+    } catch {
+      setMongoStatus({ ok: false, configured: false, error: "unreachable" });
+    }
     try {
       const d = await api("/api/admin/crawler/status");
       setCrawl(d);
@@ -502,7 +515,38 @@ export function Admin() {
           <div className="space-y-5">
             <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 flex flex-wrap items-center gap-3">
               <div className="mr-auto">
-                <p className="font-semibold">Crawlers</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-semibold">Crawlers</p>
+                  <span
+                    className={
+                      "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border " +
+                      (mongoStatus?.ok
+                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                        : mongoStatus?.configured
+                          ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                          : "bg-zinc-700/50 text-zinc-400 border-zinc-600")
+                    }
+                    title={
+                      mongoStatus?.ok
+                        ? `Mongo OK · ${mongoStatus.db || "movienet_cache"} · movies ${mongoStatus.counts?.movie ?? "?"} · series ${mongoStatus.counts?.series ?? "?"} · anime ${mongoStatus.counts?.anime ?? "?"}`
+                        : mongoStatus?.error || "Mongo offline"
+                    }
+                  >
+                    <span
+                      className={
+                        "w-1.5 h-1.5 rounded-full " +
+                        (mongoStatus?.ok ? "bg-emerald-400 animate-pulse" : "bg-zinc-500")
+                      }
+                    />
+                    {mongoStatus == null
+                      ? "Mongo …"
+                      : mongoStatus.ok
+                        ? "Mongo ON"
+                        : mongoStatus.configured
+                          ? "Mongo ERR"
+                          : "Mongo OFF"}
+                  </span>
+                </div>
                 <p className="text-xs text-zinc-500">
                   Own start page per box. Blank = page 1. Type any number (200, 300…).
                 </p>
