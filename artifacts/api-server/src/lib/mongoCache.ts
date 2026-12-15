@@ -325,11 +325,18 @@ export async function pingMongo(): Promise<{
         counts[k] = -1;
       }
     }
+    let expired: Record<string, number> | undefined;
+    try {
+      expired = await expiredDirectCounts();
+    } catch {
+      expired = undefined;
+    }
     return {
       ok: true,
       configured: true,
       db: process.env.MONGODB_DB || "movienet_cache",
       counts,
+      expired,
       error: null,
     };
   } catch (e: any) {
@@ -339,4 +346,118 @@ export async function pingMongo(): Promise<{
       error: e?.message || "ping failed",
     };
   }
+}
+
+
+/** Append download/stream request to media_logs (capped collection preferred) */
+export async function logMediaRequest(entry: Record<string, any>): Promise<void> {
+  try {
+    const database = await getMongoDb();
+    if (!database) return;
+    const col = database.collection("media_logs");
+    await col.insertOne({
+      ...entry,
+      at: new Date(),
+    });
+    // best-effort trim
+    const n = await col.estimatedDocumentCount();
+    if (n > 2000) {
+      const old = await col.find({}).sort({ at: 1 }).limit(n - 1500).project({ _id: 1 }).toArray();
+      if (old.length) {
+        await col.deleteMany({ _id: { $in: old.map((d: any) => d._id) } });
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function listMediaLogs(limit = 80): Promise<any[]> {
+  const database = await getMongoDb();
+  if (!database) return [];
+  return database
+    .collection("media_logs")
+    .find({})
+    .sort({ at: -1 })
+    .limit(Math.min(200, Math.max(1, limit)))
+    .toArray();
+}
+
+/** Count docs with expired linkExpires per collection */
+export async function expiredDirectCounts(): Promise<Record<string, number>> {
+  const database = await getMongoDb();
+  const out: Record<string, number> = { movie: 0, series: 0, anime: 0, other: 0 };
+  if (!database) return out;
+  const now = new Date();
+  const nowMs = Date.now();
+  for (const [k, name] of Object.entries(COLS)) {
+    try {
+      const c = await database.collection(name).countDocuments({
+        $or: [
+          { linkExpires: { $lte: now } },
+          { linkExpires: { $lte: nowMs } },
+          { "data.linkExpires": { $lte: nowMs } },
+        ],
+        $and: [
+          {
+            $or: [
+              { "data.download": { $exists: true, $nin: [null, ""] } },
+              { "data.stream.url": { $exists: true } },
+            ],
+          },
+        ],
+      });
+      out[k] = c;
+    } catch {
+      out[k] = 0;
+    }
+  }
+  return out;
+}
+
+/** Clear expired directs only (keep pageUrl / titleNorm / key) */
+export async function clearExpiredDirects(): Promise<{ ok: boolean; modified: number; byType: Record<string, number> }> {
+  const database = await getMongoDb();
+  const byType: Record<string, number> = { movie: 0, series: 0, anime: 0, other: 0 };
+  if (!database) return { ok: false, modified: 0, byType };
+  const now = new Date();
+  const nowMs = Date.now();
+  let modified = 0;
+  for (const [k, name] of Object.entries(COLS)) {
+    try {
+      const col = database.collection(name);
+      const filter = {
+        $or: [
+          { linkExpires: { $lte: now } },
+          { linkExpires: { $lte: nowMs } },
+          { "data.linkExpires": { $lte: nowMs } },
+        ],
+      };
+      const r = await col.updateMany(filter, {
+        $unset: {
+          "data.download": "",
+          "data.downloadInfo": "",
+          "data.stream": "",
+          "data.sources": "",
+        },
+        $set: { linkExpires: null, expiredClearedAt: now },
+      });
+      byType[k] = r.modifiedCount || 0;
+      modified += byType[k];
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    await logMediaRequest({
+      path: "admin",
+      action: "clear_expired_directs",
+      success: true,
+      modified,
+      byType,
+    });
+  } catch {
+    /* ignore */
+  }
+  return { ok: true, modified, byType };
 }
