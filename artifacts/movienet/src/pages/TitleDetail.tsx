@@ -97,22 +97,12 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
     return seasons[0];
   }, [seasons, selectedSeason]);
 
-  if (isLoading) {
-    return <div className="min-h-[80vh] flex items-center justify-center"><div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin"></div></div>;
-  }
-
-  if (!data) {
-    return <div className="min-h-[80vh] flex items-center justify-center text-zinc-500">Title not found</div>;
-  }
-
-
-  // Hydrate "already reminded" so button is not static after save / return
   useEffect(() => {
-    if (!data?.id) {
+    if (!id) {
       setReminded(false);
       return;
     }
-    const cid = String(data.id);
+    const cid = String(id);
     try {
       const prev = JSON.parse(localStorage.getItem("mn_reminders") || "[]");
       if (Array.isArray(prev) && prev.some((x: any) => String(x.contentId) === cid)) {
@@ -147,8 +137,19 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
     return () => {
       cancelled = true;
     };
-  }, [data?.id, isSignedIn, getToken]);
+  }, [id, isSignedIn, getToken]);
 
+
+  if (isLoading) {
+    return <div className="min-h-[80vh] flex items-center justify-center"><div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin"></div></div>;
+  }
+
+  if (!data) {
+    return <div className="min-h-[80vh] flex items-center justify-center text-zinc-500">Title not found</div>;
+  }
+
+
+  // Hydrate "already reminded" so button is not static after save / return
   const handleRemindMe = async () => {
     if (reminded || remindBusy) return;
     if (!data?.id || !data?.title) {
