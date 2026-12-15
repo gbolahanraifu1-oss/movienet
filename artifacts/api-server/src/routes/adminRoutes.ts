@@ -646,3 +646,13 @@ router.post("/admin/crawler/refresh-expired", requireAdmin, async (req: any, res
   }
 });
 
+/** GET /api/admin/mongo-status — Mongo connected badge */
+router.get("/admin/mongo-status", requireAdmin, async (_req: any, res: any) => {
+  try {
+    const { pingMongo } = await import("../lib/mongoCache.js");
+    const r = await pingMongo();
+    res.json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, configured: false, error: e.message });
+  }
+});
