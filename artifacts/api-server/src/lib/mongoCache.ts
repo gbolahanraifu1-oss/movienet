@@ -306,6 +306,7 @@ export async function pingMongo(): Promise<{
   db?: string;
   error?: string | null;
   counts?: Record<string, number>;
+  expired?: Record<string, number>;
 }> {
   const configured = !!getUri();
   if (!configured) {
