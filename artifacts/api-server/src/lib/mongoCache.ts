@@ -1,6 +1,7 @@
 /**
  * API-server Mongo cache (movies / series / anime — not sports)
- * Env: MONGODB_URI | MONGODB_URL | MONGO_URL, MONGODB_DB
+ * Keys on VPS: movie:${title.toLowerCase().trim()}:ep:s
+ * titleNorm in Mongo = title segment from key (keeps hyphens/colons)
  */
 import { createRequire } from "node:module";
 
@@ -66,7 +67,15 @@ export async function getMongoDb(): Promise<any | null> {
   return connecting;
 }
 
-function normTitle(t: string) {
+/** Same as crawler getCacheKey title part */
+function titleKey(t: string) {
+  return String(t || "")
+    .toLowerCase()
+    .trim();
+}
+
+/** Aggressive fold for fuzzy match */
+function titleFold(t: string) {
   return String(t || "")
     .toLowerCase()
     .replace(/['']/g, "")
@@ -125,9 +134,7 @@ function buildStream(data: any, download: string | null, sourceType: string) {
     }
   }
   if (stream && !stream.mode) {
-    if (isHls) stream.mode = "hls";
-    else if (isFile) stream.mode = "direct";
-    else stream.mode = "normal";
+    stream.mode = isHls ? "hls" : isFile ? "direct" : "normal";
   }
   void sourceType;
   return stream;
@@ -143,13 +150,10 @@ function isExpired(doc: any): boolean {
   };
   for (const v of [doc?.linkExpires, doc?.data?.linkExpires]) {
     const ms = asMs(v);
-    // Only treat as expired if we had a real expiry in the past (not 0/null)
     if (ms != null && ms > 0 && ms < now) return true;
   }
-  for (const v of [doc?.expires]) {
-    const ms = asMs(v);
-    if (ms != null && ms > 0 && ms < now) return true;
-  }
+  const exp = asMs(doc?.expires);
+  if (exp != null && exp > 0 && exp < now) return true;
   return false;
 }
 
@@ -207,65 +211,86 @@ export async function findCachedMedia(opts: {
   const database = await getMongoDb();
   if (!database) return null;
 
-  const titleNorm = normTitle(opts.title);
-  if (!titleNorm) return null;
+  const rawTitle = String(opts.title || "").trim();
+  if (!rawTitle) return null;
 
+  const tk = titleKey(rawTitle); // spider-man: brand new day
+  const fold = titleFold(rawTitle); // spider man brand new day
   const col = database.collection(COLS[type] || "other");
-  const season = opts.season != null && opts.season !== "" ? opts.season : "1";
-  const episode = opts.episode != null && opts.episode !== "" ? opts.episode : "1";
+  const season = opts.season != null && opts.season !== "" ? String(opts.season) : "1";
+  const episode = opts.episode != null && opts.episode !== "" ? String(opts.episode) : "1";
 
-  // 1) Exact titleNorm
-  const exact: Record<string, any> = { titleNorm };
-  if (type === "series" || type === "anime") {
-    const s = Number(season);
-    const e = Number(episode);
-    exact.season = Number.isFinite(s) ? s : season;
-    exact.episode = Number.isFinite(e) ? e : episode;
-  }
-  let doc = await col.findOne(exact, { sort: { updatedAt: -1 } });
-  let hit = toHit(doc, type);
-  if (hit) return hit;
+  const tryDoc = async (q: Record<string, any>) => {
+    const doc = await col.findOne(q, { sort: { updatedAt: -1 } });
+    return toHit(doc, type);
+  };
 
-  // 2) Regex titleNorm (punctuation / extra spaces)
-  try {
-    const rx = new RegExp("^" + escapeRegex(titleNorm).replace(/\s+/g, "\\s+") + "$", "i");
-    const soft: Record<string, any> = { titleNorm: rx };
+  // 1) Exact titleNorm as stored from key (crawler-style lowercase)
+  {
+    const q: Record<string, any> = { titleNorm: tk };
     if (type === "series" || type === "anime") {
-      soft.season = Number(season) || season;
-      soft.episode = Number(episode) || episode;
+      q.season = Number(season) || season;
+      q.episode = Number(episode) || episode;
     }
-    doc = await col.findOne(soft, { sort: { updatedAt: -1 } });
-    hit = toHit(doc, type);
+    const hit = await tryDoc(q);
     if (hit) return hit;
-  } catch {
-    /* ignore bad regex */
   }
 
-  // 3) Key prefix: movie:title... or series:title:epN:sN
-  try {
-    const keyPrefix =
+  // 2) Exact cache key (same as VPS getCacheKey)
+  {
+    const key =
       type === "movie"
-        ? `movie:${titleNorm}`
-        : `${type}:${titleNorm}:ep${episode}:s${season}`;
-    doc = await col.findOne(
-      { key: new RegExp("^" + escapeRegex(keyPrefix), "i") },
-      { sort: { updatedAt: -1 } }
-    );
-    hit = toHit(doc, type);
+        ? `movie:${tk}:ep:s`
+        : `${type}:${tk}:ep${episode}:s${season}`;
+    const hit = await tryDoc({ key });
+    if (hit) return hit;
+  }
+
+  // 3) Key prefix regex — titles with special chars
+  try {
+    const prefix =
+      type === "movie"
+        ? `^movie:${escapeRegex(tk)}:ep`
+        : `^${type}:${escapeRegex(tk)}:ep${escapeRegex(episode)}:s${escapeRegex(season)}`;
+    const hit = await tryDoc({ key: new RegExp(prefix, "i") });
     if (hit) return hit;
   } catch {
     /* ignore */
   }
 
-  // 4) Partial title contains (last resort for movies)
-  if (type === "movie" && titleNorm.length >= 4) {
+  // 4) Folded titleNorm equality via regex on punctuation
+  try {
+    const rx = new RegExp(
+      "^" +
+        escapeRegex(fold)
+          .split(/\s+/)
+          .join("[^a-z0-9]*") +
+        "$",
+      "i"
+    );
+    const q: Record<string, any> = { titleNorm: rx };
+    if (type === "series" || type === "anime") {
+      q.season = Number(season) || season;
+      q.episode = Number(episode) || episode;
+    }
+    const hit = await tryDoc(q);
+    if (hit) return hit;
+  } catch {
+    /* ignore */
+  }
+
+  // 5) Key contains folded tokens (last resort)
+  if (fold.length >= 4) {
     try {
-      doc = await col.findOne(
-        { titleNorm: new RegExp(escapeRegex(titleNorm), "i") },
-        { sort: { updatedAt: -1 } }
-      );
-      hit = toHit(doc, type);
-      if (hit) return hit;
+      const parts = fold.split(/\s+/).filter((p) => p.length > 1);
+      if (parts.length) {
+        const rx = new RegExp(parts.map(escapeRegex).join(".*"), "i");
+        const q: Record<string, any> = {
+          $or: [{ key: rx }, { titleNorm: rx }],
+        };
+        const hit = await tryDoc(q);
+        if (hit) return hit;
+      }
     } catch {
       /* ignore */
     }
@@ -274,7 +299,6 @@ export async function findCachedMedia(opts: {
   return null;
 }
 
-/** Admin / health */
 export async function pingMongo(): Promise<{
   ok: boolean;
   configured: boolean;
