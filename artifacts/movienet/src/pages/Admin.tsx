@@ -12,6 +12,7 @@ import {
   Square,
   RefreshCw,
   MessageSquare,
+  Database,
 } from "lucide-react";
 
 type Ann = {
@@ -72,7 +73,7 @@ export const BADGE_PRESETS = [
 
 export function Admin() {
   const { isLoaded, isSignedIn, userId, getToken } = useAuth();
-  const [tab, setTab] = useState<"crawler" | "announcements" | "users" | "support">("crawler");
+  const [tab, setTab] = useState<"crawler" | "mongodb" | "announcements" | "users" | "support">("crawler");
   const [me, setMe] = useState<{ userId: string | null; isAdmin: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [anns, setAnns] = useState<Ann[]>([]);
@@ -137,6 +138,22 @@ export function Admin() {
     }
   }, [api, isLoaded, isSignedIn, userId]);
 
+
+  const loadMongo = useCallback(async () => {
+    try {
+      const d = await api("/api/admin/mongo-status");
+      setMongoStatus(d);
+    } catch (e: any) {
+      setMongoStatus({ ok: false, error: e.message });
+    }
+    try {
+      const l = await api("/api/admin/mongo-logs?limit=80");
+      setMongoLogs(l?.logs || []);
+    } catch {
+      setMongoLogs([]);
+    }
+  }, [api]);
+
   const loadCrawl = useCallback(async () => {
     try {
       const m = await api("/api/admin/mongo-status");
@@ -189,15 +206,22 @@ export function Admin() {
   useEffect(() => {
     if (!me?.isAdmin) return;
     if (tab === "crawler") loadCrawl();
+    if (tab === "mongodb") loadMongo();
     if (tab === "announcements") loadAnns();
     if (tab === "users") loadUsers();
-  }, [me, tab, loadCrawl, loadAnns, loadUsers]);
+  }, [me, tab, loadCrawl, loadMongo, loadAnns, loadUsers]);
 
   useEffect(() => {
     if (tab !== "crawler" || !me?.isAdmin) return;
     const t = setInterval(loadCrawl, 4000);
     return () => clearInterval(t);
   }, [tab, me, loadCrawl]);
+
+  useEffect(() => {
+    if (tab !== "mongodb" || !me?.isAdmin) return;
+    const t = setInterval(loadMongo, 5000);
+    return () => clearInterval(t);
+  }, [tab, me, loadMongo]);
 
   function parseStartPage(raw: string): number {
     const n = parseInt(String(raw).trim(), 10);
@@ -491,6 +515,7 @@ export function Admin() {
           {(
             [
               ["crawler", "Crawler", Bot],
+              ["mongodb", "MongoDB", Database],
               ["announcements", "Announcements", Megaphone],
               ["users", "Users", Users],
               ["support", "Support", MessageSquare],
