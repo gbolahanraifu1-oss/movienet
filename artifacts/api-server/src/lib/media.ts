@@ -163,6 +163,16 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
   };
 }
 
+
+async function logMediaHit(entry: Record<string, any>) {
+  try {
+    const { logMediaRequest } = await import("./mongoCache.js");
+    await logMediaRequest(entry);
+  } catch {
+    /* optional */
+  }
+}
+
 export function registerMedia(app: any): void {
   app.get("/api/media", async (req: any, res: any): Promise<void> => {
     const q = String(req.query?.q || "").trim();
@@ -212,6 +222,13 @@ export function registerMedia(app: any): void {
             (payload as any).proxyDownload =
               `/api/proxy-download?url=${encodeURIComponent(payload.download)}&filename=${encodeURIComponent(fn + ".mp4")}`;
           }
+          void logMediaHit({
+            q,
+            source,
+            path: "mongo",
+            success: true,
+            download: !!payload.download,
+          });
           res.json(payload);
           return;
         }
@@ -436,7 +453,17 @@ export function registerMedia(app: any): void {
         return;
       }
       const ct = upstream.headers.get("content-type") || "application/octet-stream";
-      res.setHeader("Content-Type", ct);
+      // Host returned landing page (downloadwella "Create download link") — never save as .mp4
+      if (/text\/html|application\/xhtml/i.test(ct) || /text\/html/i.test(filename)) {
+        res.status(410).json({
+          success: false,
+          error: "link_expired_html",
+          message:
+            "This file host returned a webpage instead of a video. The direct link expired — use Request or wait for a cache refresh.",
+        });
+        return;
+      }
+      res.setHeader("Content-Type", ct.includes("html") ? "application/octet-stream" : ct);
       res.setHeader(
         "Content-Disposition",
         `attachment; filename="${filename.replace(/"/g, "")}"`
