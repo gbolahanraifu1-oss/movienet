@@ -163,7 +163,6 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
   };
 }
 
-
 async function logMediaHit(entry: Record<string, any>) {
   try {
     const { logMediaRequest } = await import("./mongoCache.js");
@@ -172,7 +171,6 @@ async function logMediaHit(entry: Record<string, any>) {
     /* optional */
   }
 }
-
 
 /** Live aoneroom resolve via movie VPS — returns CDN urls only (never host website). */
 async function resolveAoneroomFromVps(opts: {
@@ -192,7 +190,7 @@ async function resolveAoneroomFromVps(opts: {
   if (opts.episode != null && opts.episode !== "") q.set("episode", String(opts.episode));
   if (SECRET) q.set("secret", SECRET);
   const url = `${base}/aoneroom/resolve?${q.toString()}`;
-  const r = await fetch(url, { signal: AbortSignal.timeout(35000) });
+  const r: FetchRes = await fetch(url, { signal: AbortSignal.timeout(35000) });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok && !j?.ok) {
     throw new Error(j?.error || `aoneroom resolve ${r.status}`);
@@ -224,15 +222,15 @@ export function registerMedia(app: any): void {
       if (title && (!sid || !dpath)) {
         try {
           const { findCachedMedia } = await import("./mongoCache.js");
-          const hit = await findCachedMedia({
+          const rawHit: any = await findCachedMedia({
             title,
             source: "movie",
             season: String(season || "1"),
             episode: String(episode || "1"),
           });
-          const d = hit?.data || {};
-          sid = sid || d.subjectId || hit?.subjectId || "";
-          dpath = dpath || d.detailPath || hit?.detailPath || "";
+          const d = rawHit?.data || {};
+          sid = sid || d.subjectId || rawHit?.subjectId || "";
+          dpath = dpath || d.detailPath || rawHit?.detailPath || "";
         } catch {
           /* optional */
         }
