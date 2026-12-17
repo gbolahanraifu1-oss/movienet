@@ -462,3 +462,56 @@ export async function clearExpiredDirects(): Promise<{ ok: boolean; modified: nu
   }
   return { ok: true, modified, byType };
 }
+
+
+/**
+ * Store aoneroom subjectId + detailPath only (not expiring CDN mp4).
+ * Used so next resolve can skip search.
+ */
+export async function rememberAoneroomMeta(opts: {
+  title: string;
+  source?: string;
+  subjectId?: string;
+  detailPath?: string;
+  season?: string | number;
+  episode?: string | number;
+  matchedTitle?: string;
+  cover?: string;
+}): Promise<void> {
+  const database = await getMongoDb();
+  if (!database || !opts?.title || !opts?.subjectId) return;
+  const source = String(opts.source || "movie").toLowerCase();
+  const colName = COLS[source] || COLS.movie;
+  const titleNorm = String(opts.title)
+    .toLowerCase()
+    .replace(/['']/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const key = `movie:${titleNorm}:ep:s`;
+  try {
+    const col = database.collection(colName);
+    await col.updateOne(
+      { key },
+      {
+        $set: {
+          key,
+          titleNorm,
+          source: "movie",
+          subjectId: opts.subjectId,
+          detailPath: opts.detailPath || null,
+          updatedAt: new Date(),
+          "data.subjectId": opts.subjectId,
+          "data.detailPath": opts.detailPath || null,
+          "data.title": opts.matchedTitle || opts.title,
+          "data.aoneroom": true,
+          ...(opts.cover ? { "data.poster": opts.cover } : {}),
+        },
+        $setOnInsert: { createdAt: new Date() },
+      },
+      { upsert: true }
+    );
+  } catch (e) {
+    console.warn("[mongo] rememberAoneroomMeta", (e as any)?.message || e);
+  }
+}
