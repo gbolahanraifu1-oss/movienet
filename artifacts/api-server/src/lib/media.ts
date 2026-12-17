@@ -87,12 +87,6 @@ const SECRET =
   process.env.VPS_SECRET ||
   "";
 
-type FetchRes = {
-  ok: boolean;
-  status: number;
-  json: () => Promise<any>;
-};
-
 function normalizeSource(raw: string | null | undefined): string {
   const s = String(raw || "movie").toLowerCase().trim();
   if (s === "anime" || s === "animepahe") return "anime";
@@ -190,7 +184,7 @@ async function resolveAoneroomFromVps(opts: {
   if (opts.episode != null && opts.episode !== "") q.set("episode", String(opts.episode));
   if (SECRET) q.set("secret", SECRET);
   const url = `${base}/aoneroom/resolve?${q.toString()}`;
-  const r: FetchRes = await fetch(url, { signal: AbortSignal.timeout(35000) });
+  const r: any = await fetch(url, { signal: AbortSignal.timeout(35000) });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok && !j?.ok) {
     throw new Error(j?.error || `aoneroom resolve ${r.status}`);
