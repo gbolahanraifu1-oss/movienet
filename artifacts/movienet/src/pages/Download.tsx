@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { Link } from "wouter";
-import { useAuth } from "@clerk/clerk-react";
+import { useAuth } from "@clerk/react";
 import {
   Download,
   Copy,
