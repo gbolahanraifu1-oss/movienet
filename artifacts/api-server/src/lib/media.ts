@@ -173,7 +173,131 @@ async function logMediaHit(entry: Record<string, any>) {
   }
 }
 
+
+/** Live aoneroom resolve via movie VPS — returns CDN urls only (never host website). */
+async function resolveAoneroomFromVps(opts: {
+  title?: string;
+  subjectId?: string;
+  detailPath?: string;
+  season?: string | number;
+  episode?: string | number;
+}): Promise<any> {
+  const base = movieBase();
+  if (!base) throw new Error("movie VPS not configured");
+  const q = new URLSearchParams();
+  if (opts.title) q.set("title", String(opts.title));
+  if (opts.subjectId) q.set("subjectId", String(opts.subjectId));
+  if (opts.detailPath) q.set("detailPath", String(opts.detailPath));
+  if (opts.season != null && opts.season !== "") q.set("season", String(opts.season));
+  if (opts.episode != null && opts.episode !== "") q.set("episode", String(opts.episode));
+  if (SECRET) q.set("secret", SECRET);
+  const url = `${base}/aoneroom/resolve?${q.toString()}`;
+  const r = await fetch(url, { signal: AbortSignal.timeout(35000) });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok && !j?.ok) {
+    throw new Error(j?.error || `aoneroom resolve ${r.status}`);
+  }
+  return j;
+}
+
 export function registerMedia(app: any): void {
+
+  /**
+   * GET /api/media/resolve
+   * Live aoneroom qualities + captions (CDN only). Used by Download UI picker.
+   * Query: title|q, season, episode, subjectId, detailPath
+   */
+  app.get("/api/media/resolve", async (req: any, res: any): Promise<void> => {
+    try {
+      const title = String(req.query?.title || req.query?.q || "").trim();
+      const subjectId = String(req.query?.subjectId || "").trim();
+      const detailPath = String(req.query?.detailPath || "").trim();
+      const season = req.query?.season ?? req.query?.se;
+      const episode = req.query?.episode ?? req.query?.ep;
+      if (!title && !(subjectId && detailPath)) {
+        res.status(400).json({ ok: false, error: "title or subjectId+detailPath required" });
+        return;
+      }
+      // Prefer ids from mongo if title-only
+      let sid = subjectId;
+      let dpath = detailPath;
+      if (title && (!sid || !dpath)) {
+        try {
+          const { findCachedMedia } = await import("./mongoCache.js");
+          const hit = await findCachedMedia({
+            title,
+            source: "movie",
+            season: String(season || "1"),
+            episode: String(episode || "1"),
+          });
+          const d = hit?.data || {};
+          sid = sid || d.subjectId || hit?.subjectId || "";
+          dpath = dpath || d.detailPath || hit?.detailPath || "";
+        } catch {
+          /* optional */
+        }
+      }
+      const out = await resolveAoneroomFromVps({
+        title: title || undefined,
+        subjectId: sid || undefined,
+        detailPath: dpath || undefined,
+        season,
+        episode,
+      });
+      // Never expose third-party website — only CDN file urls
+      const qualities = Array.isArray(out?.qualities) ? out.qualities : [];
+      const captions = Array.isArray(out?.captions) ? out.captions : [];
+      const preferred = out?.preferred || qualities.find((x: any) => x.resolution === 480) || qualities[0] || null;
+      // Remember ids in mongo (no expiring mp4 stored as permanent)
+      if (out?.subjectId && out?.detailPath && title) {
+        try {
+          const { rememberAoneroomMeta } = await import("./mongoCache.js");
+          void rememberAoneroomMeta({
+            title,
+            source: "movie",
+            subjectId: out.subjectId,
+            detailPath: out.detailPath,
+            season,
+            episode,
+            cover: out?.meta?.cover?.url || out?.meta?.cover,
+            matchedTitle: out?.meta?.matchedTitle,
+          });
+        } catch {
+          /* optional until function deployed */
+        }
+      }
+      void logMediaHit({
+        q: title,
+        source: "movie",
+        path: "aoneroom_resolve",
+        success: !!out?.ok,
+        download: qualities.length > 0,
+      });
+      res.json({
+        ok: !!out?.ok,
+        error: out?.error || null,
+        subjectId: out?.subjectId || sid || null,
+        detailPath: out?.detailPath || dpath || null,
+        qualities,
+        captions,
+        preferred,
+        meta: out?.meta || null,
+        // convenience for old clients: preferred as download
+        success: !!preferred?.url,
+        download: preferred?.url || null,
+        title: out?.meta?.matchedTitle || title,
+        source: "aoneroom",
+        proxyDownload: preferred?.url
+          ? `/api/proxy-download?url=${encodeURIComponent(preferred.url)}&filename=${encodeURIComponent(
+              String(out?.meta?.matchedTitle || title || "video").replace(/[^\w.\-]+/g, "_").slice(0, 80) + ".mp4"
+            )}`
+          : null,
+      });
+    } catch (e: any) {
+      res.status(502).json({ ok: false, success: false, error: e?.message || "resolve failed", qualities: [], captions: [] });
+    }
+  });
+
   app.get("/api/media", async (req: any, res: any): Promise<void> => {
     const q = String(req.query?.q || "").trim();
     const source = normalizeSource(
@@ -235,6 +359,71 @@ export function registerMedia(app: any): void {
       } catch (e: any) {
         // Mongo optional — fall through to VPS
         console.warn("[media] mongo fast path", e?.message || e);
+      }
+    }
+
+    // Movie live resolve (aoneroom) — CDN direct only, never redirect users to videodownloader.site
+    if (source === "movie" && q) {
+      try {
+        const out = await resolveAoneroomFromVps({
+          title: q,
+          season,
+          episode: episode === "1" ? undefined : episode,
+        });
+        const preferred =
+          out?.preferred ||
+          (Array.isArray(out?.qualities) &&
+            (out.qualities.find((x: any) => x.resolution === 480) || out.qualities[0]));
+        if (out?.ok && preferred?.url) {
+          const fn = String(out?.meta?.matchedTitle || q || "video")
+            .replace(/[^\w.\-]+/g, "_")
+            .slice(0, 80);
+          const payload = normalizePayload(
+            {
+              success: true,
+              title: out?.meta?.matchedTitle || q,
+              download: preferred.url,
+              stream: preferred.url,
+              mode: "direct",
+              qualities: out.qualities,
+              captions: out.captions,
+              subjectId: out.subjectId,
+              detailPath: out.detailPath,
+              source: "aoneroom",
+              aoneroom: true,
+            },
+            q
+          );
+          (payload as any).proxyDownload =
+            `/api/proxy-download?url=${encodeURIComponent(preferred.url)}&filename=${encodeURIComponent(fn + ".mp4")}`;
+          (payload as any).qualities = out.qualities;
+          (payload as any).captions = out.captions;
+          (payload as any).aoneroom = true;
+          try {
+            const { rememberAoneroomMeta } = await import("./mongoCache.js");
+            void rememberAoneroomMeta({
+              title: q,
+              source: "movie",
+              subjectId: out.subjectId,
+              detailPath: out.detailPath,
+              matchedTitle: out?.meta?.matchedTitle,
+              cover: out?.meta?.cover?.url || out?.meta?.cover,
+            });
+          } catch {
+            /* optional */
+          }
+          void logMediaHit({
+            q,
+            source,
+            path: "aoneroom",
+            success: true,
+            download: true,
+          });
+          res.json(payload);
+          return;
+        }
+      } catch (e: any) {
+        console.warn("[media] aoneroom", e?.message || e);
       }
     }
 
