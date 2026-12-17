@@ -1,63 +1,85 @@
 import { useEffect, useState, useRef } from "react";
 import { Link } from "wouter";
-import { useAuth } from "@clerk/react";
-import { AdSlot } from "../components/AdSlot";
+import { useAuth } from "@clerk/clerk-react";
+import {
+  Download,
+  Copy,
+  Check,
+  CheckCircle2,
+  AlertCircle,
+  ArrowLeft,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Download, ArrowLeft, CheckCircle2, AlertCircle, Copy, Check } from "lucide-react";
+import { AdSlot } from "@/components/AdSlot";
 
 const COUNTDOWN = 5;
-const GUEST_DOWNLOAD_LIMIT = 5;
+const GUEST_DOWNLOAD_LIMIT = 3;
 const GUEST_DL_KEY = "movienet_guest_downloads";
 
-function getGuestDownloadCount(): number {
+function guestCanDownload(): boolean {
   try {
-    const n = parseInt(localStorage.getItem(GUEST_DL_KEY) || "0", 10);
-    return Number.isFinite(n) && n > 0 ? n : 0;
+    const n = Number(localStorage.getItem(GUEST_DL_KEY) || "0");
+    return n < GUEST_DOWNLOAD_LIMIT;
   } catch {
-    return 0;
+    return true;
   }
 }
-function guestCanDownload(): boolean {
-  return getGuestDownloadCount() < GUEST_DOWNLOAD_LIMIT;
-}
-function recordGuestDownload(): void {
+
+function bumpGuestDownload() {
   try {
-    localStorage.setItem(GUEST_DL_KEY, String(getGuestDownloadCount() + 1));
+    const n = Number(localStorage.getItem(GUEST_DL_KEY) || "0");
+    localStorage.setItem(GUEST_DL_KEY, String(n + 1));
   } catch {
     /* ignore */
   }
 }
 
-function safeFilename(title: string, season: string, episode: string): string {
-  const base = title
-    .replace(/[^\w\s\-().]/g, "")
-    .replace(/\s+/g, "_")
+function fileBase(title: string) {
+  const base = String(title || "download")
+    .replace(/[^\w.\-]+/g, "_")
     .slice(0, 80);
-  if (episode) {
-    return `${base}_S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}.mp4`;
-  }
-  return `${base || "download"}.mp4`;
+  return base || "download";
 }
 
-/**
- * Site is HTTPS. Browser blocks http:// media (mixed content).
- * Series CDN serves the same file on https — upgrade scheme only.
- */
-function secureUrl(url: string): string {
+function secureUrl(url: string) {
   const u = String(url || "").trim();
   if (!u) return "";
   if (u.startsWith("http://")) return "https://" + u.slice(7);
   return u;
 }
 
-/** Open the real CDN link (same as Copy). No proxy. */
+/** Open real CDN link only — never third-party site pages. */
 function openDirect(url: string) {
   const href = secureUrl(url);
   if (!href) return;
-  const w = window.open(href, "_blank", "noopener,noreferrer");
-  if (!w) {
-    window.location.href = href;
+  // Block accidental host website redirects
+  if (/videodownloader\.site|downloadwella\.com|thefzmovies\.com/i.test(href)) {
+    return;
   }
+  const w = window.open(href, "_blank", "noopener,noreferrer");
+  if (!w) window.location.href = href;
+}
+
+type Quality = {
+  resolution: number;
+  format?: string;
+  size?: number;
+  url: string;
+  id?: string;
+};
+
+type Caption = {
+  lan: string;
+  lanName?: string;
+  url: string;
+  size?: number;
+};
+
+function fmtSize(n?: number) {
+  if (!n || n <= 0) return "";
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(0)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 export function DownloadPage() {
@@ -78,17 +100,26 @@ export function DownloadPage() {
         : "movie";
   const season = params.get("season") || "1";
   const episode = params.get("episode") || params.get("ep") || "";
+  const isMovie = scraperSource === "movie";
 
-  const cleanTitle = rawTitle.replace(/\s*[—–-]\s*S\d+E\d+/i, "").trim() || rawTitle;
+  const cleanTitle =
+    rawTitle.replace(/\s*[—–-]\s*S\d+E\d+/i, "").trim() || rawTitle;
 
   const [seconds, setSeconds] = useState(COUNTDOWN);
-  const [status, setStatus] = useState<"countdown" | "preparing" | "done" | "error">("countdown");
+  const [status, setStatus] = useState<
+    "loading" | "pick" | "countdown" | "preparing" | "done" | "error"
+  >(isMovie ? "loading" : "countdown");
   const [elapsed, setElapsed] = useState(0);
   const [errorMsg, setErrorMsg] = useState("");
   const [finalUrl, setFinalUrl] = useState("");
   const [resolvedTitle, setResolvedTitle] = useState(cleanTitle);
   const [copied, setCopied] = useState(false);
   const startedRef = useRef(false);
+
+  const [qualities, setQualities] = useState<Quality[]>([]);
+  const [captions, setCaptions] = useState<Caption[]>([]);
+  const [pickQ, setPickQ] = useState<number | null>(null);
+  const [pickCap, setPickCap] = useState<string>(""); // lan or ""
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -99,7 +130,51 @@ export function DownloadPage() {
     setGate(guestCanDownload() ? "ok" : "need-auth");
   }, [isLoaded, isSignedIn]);
 
-  // 5s timer then fetch
+  // Movies: load live qualities from aoneroom (CDN urls only)
+  useEffect(() => {
+    if (!isMovie || gate !== "ok") return;
+    let cancelled = false;
+    (async () => {
+      setStatus("loading");
+      setErrorMsg("");
+      try {
+        const q = new URLSearchParams();
+        q.set("title", cleanTitle);
+        const res = await fetch(`/api/media/resolve?${q.toString()}`);
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        const qs: Quality[] = Array.isArray(data?.qualities)
+          ? data.qualities.filter((x: Quality) => x?.url)
+          : [];
+        const caps: Caption[] = Array.isArray(data?.captions)
+          ? data.captions.filter((c: Caption) => c?.url)
+          : [];
+        if (!qs.length) {
+          // fallback to classic /api/media
+          setStatus("countdown");
+          return;
+        }
+        setQualities(qs);
+        setCaptions(caps);
+        setResolvedTitle(data?.meta?.matchedTitle || data?.title || cleanTitle);
+        const pref =
+          qs.find((x) => x.resolution === 480) ||
+          qs.find((x) => x.resolution === 360) ||
+          qs[0];
+        setPickQ(pref?.resolution ?? null);
+        const en = caps.find((c) => c.lan === "en");
+        setPickCap(en?.lan || "");
+        setStatus("pick");
+      } catch {
+        if (!cancelled) setStatus("countdown");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isMovie, gate, cleanTitle]);
+
+  // 5s timer then fetch (series/anime classic, or movie after pick confirm)
   useEffect(() => {
     if (gate !== "ok" || status !== "countdown") return;
     if (seconds <= 0) {
@@ -119,7 +194,6 @@ export function DownloadPage() {
     return () => clearInterval(t);
   }, [status]);
 
-
   async function safeProxyDownload(proxyUrl: string, filename: string) {
     const r = await fetch(proxyUrl, { credentials: "include" });
     const ct = (r.headers.get("content-type") || "").toLowerCase();
@@ -137,22 +211,39 @@ export function DownloadPage() {
     }
     const blob = await r.blob();
     if ((blob.type || "").includes("html") || blob.size < 2000) {
-      // tiny body is almost never a 500MB film
       const text = await blob.text().catch(() => "");
-      if (/<html|create download link|downloadwella/i.test(text) || blob.size < 2000) {
-        throw new Error(
-          "Host returned a webpage, not a video file. Direct link expired — try Request or refresh cache."
-        );
+      if (
+        /<html|create download link|downloadwella|videodownloader/i.test(text) ||
+        blob.size < 2000
+      ) {
+        throw new Error("Host returned a webpage, not a video file. Try again.");
       }
     }
     const obj = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = obj;
-    a.download = filename.endsWith(".mp4") ? filename : filename + ".mp4";
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(obj), 4000);
+  }
+
+  async function downloadUrlFile(url: string, filename: string) {
+    const href = secureUrl(url);
+    if (!href) throw new Error("No file url");
+    if (/videodownloader\.site/i.test(href)) {
+      throw new Error("Refusing host website — expected CDN file");
+    }
+    const proxy = `/api/proxy-download?url=${encodeURIComponent(href)}&filename=${encodeURIComponent(
+      filename
+    )}&source=${encodeURIComponent(scraperSource)}`;
+    try {
+      await safeProxyDownload(proxy, filename);
+    } catch {
+      // last resort: open CDN in new tab (still not videodownloader.site)
+      openDirect(href);
+    }
   }
 
   async function runPrepare() {
@@ -161,6 +252,30 @@ export function DownloadPage() {
     setElapsed(0);
 
     try {
+      // Movie path with user-picked quality
+      if (isMovie && qualities.length && pickQ != null) {
+        const q = qualities.find((x) => x.resolution === pickQ) || qualities[0];
+        if (!q?.url) throw new Error("No quality selected");
+        const fn = fileBase(resolvedTitle);
+        setFinalUrl(secureUrl(q.url));
+        await downloadUrlFile(q.url, `${fn}.${q.resolution}p.mp4`);
+        if (pickCap) {
+          const cap = captions.find((c) => c.lan === pickCap);
+          if (cap?.url) {
+            await downloadUrlFile(
+              cap.url,
+              `${fn}.${cap.lan || "sub"}.srt`
+            ).catch(() => {
+              /* subtitle optional */
+            });
+          }
+        }
+        if (!isSignedIn) bumpGuestDownload();
+        setStatus("done");
+        return;
+      }
+
+      // Series / anime / fallback: existing /api/media
       const q = new URLSearchParams();
       q.set("q", cleanTitle);
       q.set("source", scraperSource);
@@ -180,161 +295,235 @@ export function DownloadPage() {
         data = await res.json().catch(() => ({}));
       }
 
+      // If media returned qualities (aoneroom path without picker)
+      if (Array.isArray(data?.qualities) && data.qualities.length && !qualities.length) {
+        setQualities(data.qualities);
+        setCaptions(Array.isArray(data.captions) ? data.captions : []);
+        const pref =
+          data.qualities.find((x: Quality) => x.resolution === 480) ||
+          data.qualities[0];
+        setPickQ(pref?.resolution ?? null);
+        setResolvedTitle(data.title || cleanTitle);
+        startedRef.current = false;
+        setSeconds(COUNTDOWN);
+        setStatus("pick");
+        return;
+      }
+
       const downloadUrl =
-        data?.downloadInfo?.url || data?.download || data?.sources?.[0]?.url || "";
+        data?.downloadInfo?.url ||
+        data?.download ||
+        data?.sources?.[0]?.url ||
+        "";
 
       if (!res.ok || !data?.success || !downloadUrl) {
         setStatus("error");
         setErrorMsg(
           episode
             ? "This episode isn’t available yet. Try Watch or another episode."
-            : "Download isn’t available for this title right now."
+            : "Download isn’t available yet. Try Request or Watch."
         );
         return;
       }
 
-      if (data.title) setResolvedTitle(String(data.title));
       const direct = secureUrl(String(downloadUrl));
       setFinalUrl(direct);
-      if (!isSignedIn) recordGuestDownload();
-      setStatus("done");
+      setResolvedTitle(data?.title || cleanTitle);
+      const fn = fileBase(data?.title || cleanTitle);
 
-      try {
-        const fn = safeFilename(
-          episode
-            ? `${cleanTitle}.S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
-            : cleanTitle
-        );
-        const proxy =
-          (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
-          `/api/proxy-download?url=${encodeURIComponent(direct)}&filename=${encodeURIComponent(fn + ".mp4")}&source=${encodeURIComponent(scraperSource)}`;
-        await safeProxyDownload(proxy, fn + ".mp4");
-      } catch (e: any) {
-        // Direct file not available — open host page (Create download link)
-        if (direct) {
-          setStatus("done");
-          setErrorMsg("");
-          openDirect(direct);
-        } else {
-          setErrorMsg(e?.message || "Download failed — link may have expired.");
-          setStatus("error");
-        }
+      if (/videodownloader\.site|downloadwella\.com/i.test(direct)) {
+        setStatus("error");
+        setErrorMsg("No direct file link — try again in a moment.");
+        return;
       }
-    } catch {
+
+      const proxy =
+        (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
+        `/api/proxy-download?url=${encodeURIComponent(direct)}&filename=${encodeURIComponent(
+          fn + ".mp4"
+        )}&source=${encodeURIComponent(scraperSource)}`;
+      try {
+        await safeProxyDownload(proxy, fn + ".mp4");
+      } catch {
+        openDirect(direct);
+      }
+      if (!isSignedIn) bumpGuestDownload();
+      setStatus("done");
+    } catch (e: any) {
       setStatus("error");
-      setErrorMsg("Something went wrong. Please try again.");
+      setErrorMsg(e?.message || "Download failed");
     }
   }
 
   function handleOpenDownload(e?: React.MouseEvent) {
     e?.preventDefault();
-    if (!finalUrl) return;
-    void (async () => {
-      try {
-        const fn = safeFilename(
-          episode
-            ? `${cleanTitle}.S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
-            : cleanTitle
-        );
-        const proxy = `/api/proxy-download?url=${encodeURIComponent(finalUrl)}&filename=${encodeURIComponent(fn + ".mp4")}&source=${encodeURIComponent(scraperSource)}`;
-        await safeProxyDownload(proxy, fn + ".mp4");
-      } catch {
-        // Fallback: host landing page (Create download link) so user still gets a path
-        openDirect(finalUrl);
-      }
-    })();
+    if (finalUrl) openDirect(finalUrl);
   }
 
-  async function handleCopy() {
+  function handleCopy() {
     if (!finalUrl) return;
-    try {
-      await navigator.clipboard.writeText(finalUrl);
+    void navigator.clipboard.writeText(finalUrl).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = finalUrl;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+    });
+  }
+
+  function confirmPick() {
+    if (pickQ == null) return;
+    startedRef.current = false;
+    setSeconds(COUNTDOWN);
+    setStatus("countdown");
   }
 
   if (gate === "checking") {
     return (
-      <div className="min-h-[100dvh] bg-background flex items-center justify-center text-zinc-400 text-sm">
-        Checking access…
+      <div className="min-h-screen bg-background flex items-center justify-center text-zinc-400">
+        Loading…
       </div>
     );
   }
 
   if (gate === "need-auth") {
     return (
-      <div className="min-h-[100dvh] bg-background flex flex-col items-center justify-center gap-4 px-6 text-center">
-        <p className="text-white font-semibold text-lg">Sign in to download more</p>
-        <p className="text-zinc-400 text-sm max-w-sm">
-          Guests get {GUEST_DOWNLOAD_LIMIT} free downloads. Create a free account for unlimited access.
-        </p>
-        <Button asChild>
-          <Link href="/">Back home</Link>
-        </Button>
+      <div className="min-h-screen bg-background text-white">
+        <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+          <p className="text-white font-semibold text-lg">Sign in to download more</p>
+          <p className="text-zinc-400 text-sm">
+            Guests get {GUEST_DOWNLOAD_LIMIT} free downloads. Create a free account for unlimited
+            access.
+          </p>
+          <Button asChild>
+            <Link href="/">Back home</Link>
+          </Button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-[100dvh] bg-background">
-      <div className="border-b border-white/5 bg-zinc-950/80">
-        <div className="container mx-auto px-4 py-3 flex items-center gap-3">
-          <Link href={backHref} className="text-zinc-400 hover:text-white">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <div className="min-w-0">
-            <p className="text-white font-semibold text-sm truncate">{resolvedTitle}</p>
-            <p className="text-zinc-500 text-xs">
-              Download
-              {episode
-                ? ` · S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
-                : ""}
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="min-h-screen bg-background text-white">
+      <div className="max-w-2xl mx-auto px-4 py-8">
+        <Link href={backHref} className="inline-flex items-center gap-2 text-sm text-zinc-400 hover:text-white mb-6">
+          <ArrowLeft className="w-4 h-4" /> Back
+        </Link>
 
-      <div className="container mx-auto px-4 py-10 max-w-lg">
         <div className="space-y-6">
-          {poster && (
-            <div className="flex justify-center">
+          <div className="flex gap-4 items-start">
+            {poster ? (
               <img
                 src={poster}
                 alt=""
-                className="w-28 rounded-xl border border-white/10 shadow-lg"
+                className="w-24 h-36 object-cover rounded-lg bg-zinc-800"
               />
+            ) : null}
+            <div>
+              <h1 className="text-xl font-bold leading-tight">{resolvedTitle}</h1>
+              {(scraperSource === "series" || scraperSource === "anime") && episode ? (
+                <p className="text-sm text-zinc-400 mt-1">
+                  S{season} · E{episode}
+                </p>
+              ) : null}
+              <p className="text-xs text-zinc-500 mt-2">Direct CDN download — not a third-party site</p>
             </div>
-          )}
+          </div>
 
-          <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-8">
+          <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-6">
             <div className="flex flex-col items-center gap-4">
+              {status === "loading" && (
+                <p className="text-zinc-400 text-sm">Fetching download options…</p>
+              )}
+
+              {status === "pick" && (
+                <div className="w-full space-y-5">
+                  <div>
+                    <p className="text-sm font-medium text-zinc-300 mb-2">Select quality</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {qualities.map((q) => (
+                        <button
+                          key={q.resolution}
+                          type="button"
+                          onClick={() => setPickQ(q.resolution)}
+                          className={`rounded-xl border px-4 py-3 text-left transition ${
+                            pickQ === q.resolution
+                              ? "border-primary bg-primary/15 text-white"
+                              : "border-white/10 bg-black/30 text-zinc-300 hover:border-white/25"
+                          }`}
+                        >
+                          <div className="font-semibold">{q.resolution}P</div>
+                          <div className="text-xs text-zinc-400">
+                            {q.format || "MP4"}
+                            {q.size ? ` · ${fmtSize(q.size)}` : ""}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {captions.length > 0 && (
+                    <div>
+                      <p className="text-sm font-medium text-zinc-300 mb-2">Subtitle (optional)</p>
+                      <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
+                        <button
+                          type="button"
+                          onClick={() => setPickCap("")}
+                          className={`rounded-xl border px-3 py-2 text-sm text-left ${
+                            pickCap === ""
+                              ? "border-primary bg-primary/15"
+                              : "border-white/10 bg-black/30"
+                          }`}
+                        >
+                          None
+                        </button>
+                        {captions.map((c) => (
+                          <button
+                            key={c.lan}
+                            type="button"
+                            onClick={() => setPickCap(c.lan)}
+                            className={`rounded-xl border px-3 py-2 text-sm text-left ${
+                              pickCap === c.lan
+                                ? "border-primary bg-primary/15"
+                                : "border-white/10 bg-black/30"
+                            }`}
+                          >
+                            {c.lanName || c.lan}
+                            {c.size ? (
+                              <span className="block text-[10px] text-zinc-500">
+                                {fmtSize(c.size)}
+                              </span>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <Button
+                    className="w-full rounded-full font-bold"
+                    disabled={pickQ == null}
+                    onClick={confirmPick}
+                  >
+                    Continue
+                  </Button>
+                </div>
+              )}
+
               {status === "countdown" && (
                 <>
-                  <div className="w-20 h-20 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center">
-                    <span className="text-3xl font-bold text-primary tabular-nums">{seconds}</span>
+                  <div className="w-20 h-20 rounded-full border-2 border-primary flex items-center justify-center text-3xl font-bold text-primary">
+                    {seconds}
                   </div>
-                  <p className="text-white font-semibold text-lg">Get ready</p>
-                  <p className="text-zinc-500 text-sm">Download starts in {seconds}s…</p>
+                  <p className="text-white font-semibold text-lg">Downloading</p>
+                  <p className="text-zinc-400 text-sm text-center">
+                    Preparing your file{pickQ ? ` (${pickQ}p)` : ""}…
+                  </p>
                 </>
               )}
 
               {status === "preparing" && (
                 <>
-                  <div className="w-20 h-20 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center">
-                    <span className="w-8 h-8 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
-                  </div>
+                  <div className="w-12 h-12 border-2 border-primary border-t-transparent rounded-full animate-spin" />
                   <p className="text-white font-semibold text-lg">Downloading</p>
-                  <p className="text-zinc-500 text-sm">{elapsed}s</p>
+                  <p className="text-zinc-500 text-xs">{elapsed}s</p>
                 </>
               )}
 
@@ -345,7 +534,7 @@ export function DownloadPage() {
                   </div>
                   <p className="text-white font-semibold text-lg">Ready</p>
                   <a
-                    href={finalUrl}
+                    href={finalUrl || "#"}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e) => {
@@ -384,7 +573,13 @@ export function DownloadPage() {
                       onClick={() => {
                         startedRef.current = false;
                         setSeconds(COUNTDOWN);
-                        setStatus("countdown");
+                        if (isMovie) setStatus("loading");
+                        else setStatus("countdown");
+                        // remount movie resolve
+                        if (isMovie) {
+                          setQualities([]);
+                          window.location.reload();
+                        }
                       }}
                     >
                       Try again
