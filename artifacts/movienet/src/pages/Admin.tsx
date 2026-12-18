@@ -54,6 +54,32 @@ type EpStatus = {
   };
 };
 
+
+/** Active scrape/resolve providers — o2tvseries removed; old FZ create-link removed */
+/** Movies: 4 endpoints — VideoDownloader, Nkiri, NetNaija, new FZ (landing) */
+const MOVIE_PROVIDERS = [
+  { id: "aoneroom", label: "VideoDownloader (aoneroom)", live: true },
+  { id: "nkiri", label: "Nkiri", live: true },
+  { id: "netnaija", label: "NetNaija", live: true },
+  { id: "fz", label: "FZ (new / landing)", live: true },
+] as const;
+
+/** Series: 3 endpoints — tvseries.in, new FZ, VideoDownloader */
+const SERIES_PROVIDERS = [
+  { id: "tvseries", label: "tvseries.in", live: true },
+  { id: "fz", label: "FZ (new / series)", live: true },
+  { id: "aoneroom", label: "VideoDownloader (aoneroom)", live: true },
+] as const;
+
+type FailLogItem = {
+  id: string;
+  title: string;
+  kind: "movie" | "series";
+  provider: string;
+  error: string;
+  at: string;
+};
+
 type CrawlerStatus = {
   success?: boolean;
   anyRunning?: boolean;
@@ -95,6 +121,9 @@ export function Admin() {
   const [seriesCatalog, setSeriesCatalog] = useState<
     "us" | "kr" | "cn" | "jp" | "all"
   >("us");
+  const [movieProvider, setMovieProvider] = useState<string>("aoneroom");
+  const [seriesProvider, setSeriesProvider] = useState<string>("aoneroom");
+  const [failLog, setFailLog] = useState<FailLogItem[]>([]);
   const [movieCatalog, setMovieCatalog] = useState<
     "hollywood" | "animation" | "nollywood" | "korean" | "all"
   >("hollywood");
@@ -162,12 +191,27 @@ export function Admin() {
       setMongoStatus({ ok: false, configured: false, error: "unreachable" });
     }
     try {
+      try {
+        const fj = await api("/api/admin/fail-jobs");
+        if (fj?.jobs) {
+          setFailLog(
+            (fj.jobs as any[]).map((j) => ({
+              id: j.id,
+              title: j.title,
+              kind: j.kind === "tv" ? "series" : j.kind,
+              provider: j.targetProvider || j.provider,
+              error: j.error || j.status || "",
+              at: j.updatedAt || j.createdAt || "",
+            }))
+          );
+        }
+      } catch { /* mongo optional */ }
       const d = await api("/api/admin/crawler/status");
       setCrawl(d);
       setStartPages((prev) => {
         const next = { ...prev };
         const eps = d?.endpoints || {};
-        for (const key of ["movie", "tv", "anime"] as const) {
+        for (const key of ["movie", "tv"] as const) {
           if (next[key] !== "") continue;
           const c = eps[key]?.crawler;
           const page = c?.lastProgress?.page ?? c?.page;
@@ -236,7 +280,7 @@ export function Admin() {
     try {
       if (t0 === "all") {
         const fails: string[] = [];
-        for (const key of ["movie", "tv", "anime"] as const) {
+        for (const key of ["movie", "tv"] as const) {
           try {
             await api("/api/admin/crawler/start", {
               method: "POST",
@@ -258,6 +302,7 @@ export function Admin() {
                             : undefined
                     : undefined,
                 source: key === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
+                provider: key === "movie" ? movieProvider : key === "tv" ? seriesProvider : undefined,
               }),
             });
           } catch (e: any) {
@@ -289,6 +334,7 @@ export function Admin() {
                             }[movieCatalog]
                           : undefined,
                     source: key === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
+                provider: key === "movie" ? movieProvider : key === "tv" ? seriesProvider : undefined,
                   }),
                 });
               } catch (e2: any) {
@@ -323,6 +369,7 @@ export function Admin() {
                       }[movieCatalog]
                     : undefined,
               source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
+              provider: t0 === "movie" ? movieProvider : t0 === "tv" ? seriesProvider : undefined,
             }),
           });
         } catch (e: any) {
@@ -353,6 +400,7 @@ export function Admin() {
                       }[movieCatalog]
                     : undefined,
               source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
+              provider: t0 === "movie" ? movieProvider : t0 === "tv" ? seriesProvider : undefined,
               }),
             });
           } else {
@@ -601,7 +649,7 @@ export function Admin() {
                 onClick={() => startCrawl("all")}
                 className="rounded-xl bg-emerald-600 disabled:opacity-40 px-4 py-2 text-sm font-semibold flex items-center gap-2"
               >
-                <Play className="w-4 h-4" /> Start all 3
+                <Play className="w-4 h-4" /> Start movie + series
               </button>
               <button
                 type="button"
@@ -670,7 +718,115 @@ export function Admin() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-3 mb-4">
+              <p className="text-sm font-semibold text-zinc-200">Resolve / crawl provider</p>
+              <p className="text-xs text-zinc-500">
+                Pick which backend to call — not a random fetch. Movies: VideoDownloader · Nkiri · NetNaija · FZ (new). Series: tvseries.in · FZ · VideoDownloader.
+              </p>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <label className="block text-xs text-zinc-400">
+                  Movies
+                  <select
+                    value={movieProvider}
+                    onChange={(e) => setMovieProvider(e.target.value)}
+                    className="mt-1 w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm text-white"
+                  >
+                    {MOVIE_PROVIDERS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}{p.live ? "" : " (soon)"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-xs text-zinc-400">
+                  Series
+                  <select
+                    value={seriesProvider}
+                    onChange={(e) => setSeriesProvider(e.target.value)}
+                    className="mt-1 w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm text-white"
+                  >
+                    {SERIES_PROVIDERS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}{p.live ? "" : " (soon)"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-3 mb-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-zinc-200">Fail log — move to another endpoint</p>
+                <button
+                  type="button"
+                  className="text-xs text-zinc-500 hover:text-white"
+                  onClick={async () => {
+                    setFailLog([]);
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+              {failLog.length === 0 ? (
+                <p className="text-xs text-zinc-500">No open jobs. Failures land in Mongo; → provider queues that job for the matching VPS to pull.</p>
+              ) : (
+                <ul className="space-y-2 max-h-64 overflow-y-auto">
+                  {failLog.slice(0, 50).map((item) => (
+                    <li
+                      key={item.id}
+                      className="rounded-xl border border-white/5 bg-black/40 p-3 text-xs space-y-2"
+                    >
+                      <div className="flex justify-between gap-2">
+                        <span className="font-medium text-zinc-200 truncate">{item.title}</span>
+                        <span className="text-zinc-500 shrink-0">{item.kind}</span>
+                      </div>
+                      <p className="text-red-400/90 font-mono truncate">{item.provider}: {item.error}</p>
+                      <div className="flex flex-wrap gap-1">
+                        {(item.kind === "movie" ? MOVIE_PROVIDERS : SERIES_PROVIDERS).map((pr) => (
+                          <button
+                            key={pr.id}
+                            type="button"
+                            disabled={busy || pr.id === item.provider}
+                            className="rounded-lg border border-white/10 px-2 py-1 text-[10px] hover:bg-white/5 disabled:opacity-30"
+                            onClick={async () => {
+                              setBusy(true);
+                              setErr(null as any);
+                              try {
+                                await api(`/api/admin/fail-jobs/${item.id}/requeue`, {
+                                  method: "POST",
+                                  body: JSON.stringify({ provider: pr.id }),
+                                });
+                                setFailLog((prev) =>
+                                  prev.map((x) =>
+                                    x.id === item.id
+                                      ? {
+                                          ...x,
+                                          provider: pr.id,
+                                          error: "queued for VPS",
+                                          at: new Date().toISOString(),
+                                        }
+                                      : x
+                                  )
+                                );
+                              } catch (e: any) {
+                                setErr(e?.message || "requeue failed");
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            → {pr.id}
+                          </button>
+                        ))}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {(
                 [
                   ["movie", "Movies"],
