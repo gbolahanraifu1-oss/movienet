@@ -515,3 +515,199 @@ export async function rememberAoneroomMeta(opts: {
     console.warn("[mongo] rememberAoneroomMeta", (e as any)?.message || e);
   }
 }
+
+
+const FAIL_COL = "fail_jobs";
+
+export type FailJob = {
+  _id?: any;
+  title: string;
+  kind: "movie" | "series" | "anime";
+  provider: string;
+  targetProvider?: string;
+  status: "open" | "queued" | "working" | "done" | "failed";
+  error?: string;
+  season?: string;
+  episode?: string;
+  createdAt: Date;
+  updatedAt: Date;
+  claimedBy?: string;
+};
+
+/** Admin / web: record a resolve/crawl failure */
+export async function createFailJob(input: {
+  title: string;
+  kind?: string;
+  provider?: string;
+  error?: string;
+  season?: string | number;
+  episode?: string | number;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  const database = await getMongoDb();
+  if (!database) return { ok: false, error: "mongo not configured" };
+  const title = String(input.title || "").trim();
+  if (!title) return { ok: false, error: "title required" };
+  let kind = String(input.kind || "movie").toLowerCase();
+  if (kind === "tv") kind = "series";
+  if (!["movie", "series", "anime"].includes(kind)) kind = "movie";
+  const now = new Date();
+  try {
+    const col = database.collection(FAIL_COL);
+    const r = await col.insertOne({
+      title,
+      kind,
+      provider: String(input.provider || "unknown"),
+      status: "open",
+      error: String(input.error || "").slice(0, 500),
+      season: input.season != null ? String(input.season) : null,
+      episode: input.episode != null ? String(input.episode) : null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { ok: true, id: String(r.insertedId) };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || "insert failed" };
+  }
+}
+
+export async function listFailJobs(opts?: {
+  status?: string;
+  kind?: string;
+  limit?: number;
+}): Promise<any[]> {
+  const database = await getMongoDb();
+  if (!database) return [];
+  const filter: any = {};
+  if (opts?.status) filter.status = opts.status;
+  if (opts?.kind) {
+    let k = String(opts.kind).toLowerCase();
+    if (k === "tv") k = "series";
+    filter.kind = k;
+  }
+  try {
+    return await database
+      .collection(FAIL_COL)
+      .find(filter)
+      .sort({ updatedAt: -1 })
+      .limit(Math.min(Number(opts?.limit) || 80, 200))
+      .toArray();
+  } catch {
+    return [];
+  }
+}
+
+/** Admin: reassign job to another provider → status queued for that kind's VPS */
+export async function requeueFailJob(
+  id: string,
+  targetProvider: string
+): Promise<{ ok: boolean; error?: string }> {
+  const database = await getMongoDb();
+  if (!database) return { ok: false, error: "mongo not configured" };
+  try {
+    const { ObjectId } = await import("mongodb");
+    const _id = new ObjectId(id);
+    const r = await database.collection(FAIL_COL).updateOne(
+      { _id },
+      {
+        $set: {
+          targetProvider: String(targetProvider || "").toLowerCase(),
+          provider: String(targetProvider || "").toLowerCase(),
+          status: "queued",
+          updatedAt: new Date(),
+          error: null,
+        },
+      }
+    );
+    if (!r.matchedCount) return { ok: false, error: "not found" };
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || "requeue failed" };
+  }
+}
+
+/**
+ * VPS pull: claim next queued jobs for this kind (movie|series|anime).
+ * Auth via VPS secret on the route — not here.
+ */
+export async function claimFailJobs(opts: {
+  kind: string;
+  worker?: string;
+  limit?: number;
+  provider?: string;
+}): Promise<any[]> {
+  const database = await getMongoDb();
+  if (!database) return [];
+  let kind = String(opts.kind || "movie").toLowerCase();
+  if (kind === "tv") kind = "series";
+  const limit = Math.min(Number(opts.limit) || 5, 20);
+  const worker = String(opts.worker || "vps");
+  const col = database.collection(FAIL_COL);
+  const out: any[] = [];
+  try {
+    for (let i = 0; i < limit; i++) {
+      const filter: any = {
+        kind,
+        status: { $in: ["queued", "open"] },
+      };
+      if (opts.provider) {
+        filter.$or = [
+          { targetProvider: opts.provider },
+          { provider: opts.provider, targetProvider: { $in: [null, ""] } },
+        ];
+      }
+      const doc = await col.findOneAndUpdate(
+        filter,
+        {
+          $set: {
+            status: "working",
+            claimedBy: worker,
+            updatedAt: new Date(),
+          },
+        },
+        { sort: { updatedAt: 1 }, returnDocument: "after" }
+      );
+      const job = doc?.value ?? doc; // driver version differences
+      if (!job || !job._id) break;
+      out.push(job);
+    }
+  } catch (e) {
+    console.warn("[mongo] claimFailJobs", (e as any)?.message || e);
+  }
+  return out;
+}
+
+export async function completeFailJob(
+  id: string,
+  ok: boolean,
+  error?: string
+): Promise<void> {
+  const database = await getMongoDb();
+  if (!database) return;
+  try {
+    const { ObjectId } = await import("mongodb");
+    await database.collection(FAIL_COL).updateOne(
+      { _id: new ObjectId(id) },
+      {
+        $set: {
+          status: ok ? "done" : "failed",
+          error: ok ? null : String(error || "failed").slice(0, 500),
+          updatedAt: new Date(),
+        },
+      }
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function deleteFailJob(id: string): Promise<boolean> {
+  const database = await getMongoDb();
+  if (!database) return false;
+  try {
+    const { ObjectId } = await import("mongodb");
+    const r = await database.collection(FAIL_COL).deleteOne({ _id: new ObjectId(id) });
+    return r.deletedCount > 0;
+  } catch {
+    return false;
+  }
+}
