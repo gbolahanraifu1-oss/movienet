@@ -408,13 +408,14 @@ router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => 
       return;
     }
     const catalog = String(req.body?.catalog || "").toLowerCase();
+    const provider = String(req.body?.provider || "").toLowerCase();
     const originCountry = String(req.body?.originCountry || "").toUpperCase();
     const source = String(req.body?.source || "").toLowerCase();
     let q =
       `/admin/crawl?secret=${encodeURIComponent(secret)}` +
       `&type=${encodeURIComponent(type)}` +
       `&pages=${encodeURIComponent(String(pages))}` +
-      `&startPage=${encodeURIComponent(String(startPage))}`;
+      `&startPage=${encodeURIComponent(String(startPage))}${provider ? `&provider=${encodeURIComponent(provider)}` : ""}`;
     if (catalog) q += `&catalog=${encodeURIComponent(catalog)}`;
     if (originCountry) q += `&originCountry=${encodeURIComponent(originCountry)}`;
     if (source) q += `&source=${encodeURIComponent(source)}`;
@@ -602,6 +603,145 @@ ${safeMsg.slice(0, 1800)}`,
   } catch (e: any) {
     console.error("[contact]", e);
     res.status(500).json({ error: e.message || "Failed to send" });
+  }
+});
+
+
+
+/* ── Fail jobs hub (Mongo) — admin writes, VPS pulls ── */
+
+router.get("/admin/fail-jobs", requireAdmin, async (req: any, res: any) => {
+  try {
+    const { listFailJobs } = await import("../lib/mongoCache.js");
+    const status = req.query?.status ? String(req.query.status) : undefined;
+    const kind = req.query?.kind ? String(req.query.kind) : undefined;
+    const jobs = await listFailJobs({ status, kind, limit: 100 });
+    res.json({
+      ok: true,
+      jobs: (jobs || []).map((j: any) => ({
+        id: String(j._id),
+        title: j.title,
+        kind: j.kind,
+        provider: j.provider,
+        targetProvider: j.targetProvider || null,
+        status: j.status,
+        error: j.error || null,
+        season: j.season || null,
+        episode: j.episode || null,
+        updatedAt: j.updatedAt,
+        createdAt: j.createdAt,
+      })),
+    });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "list failed" });
+  }
+});
+
+router.post("/admin/fail-jobs", requireAdmin, async (req: any, res: any) => {
+  try {
+    const { createFailJob } = await import("../lib/mongoCache.js");
+    const r = await createFailJob({
+      title: req.body?.title,
+      kind: req.body?.kind,
+      provider: req.body?.provider,
+      error: req.body?.error,
+      season: req.body?.season,
+      episode: req.body?.episode,
+    });
+    if (!r.ok) {
+      res.status(400).json(r);
+      return;
+    }
+    res.json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "create failed" });
+  }
+});
+
+/** Move job to another provider → status=queued for that category's VPS */
+router.post("/admin/fail-jobs/:id/requeue", requireAdmin, async (req: any, res: any) => {
+  try {
+    const { requeueFailJob } = await import("../lib/mongoCache.js");
+    const provider = String(req.body?.provider || req.body?.targetProvider || "").trim();
+    if (!provider) {
+      res.status(400).json({ ok: false, error: "provider required" });
+      return;
+    }
+    const r = await requeueFailJob(String(req.params.id), provider);
+    if (!r.ok) {
+      res.status(400).json(r);
+      return;
+    }
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "requeue failed" });
+  }
+});
+
+router.delete("/admin/fail-jobs/:id", requireAdmin, async (req: any, res: any) => {
+  try {
+    const { deleteFailJob } = await import("../lib/mongoCache.js");
+    const ok = await deleteFailJob(String(req.params.id));
+    res.json({ ok });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "delete failed" });
+  }
+});
+
+/**
+ * VPS pull (shared secret) — series VPS: kind=series, movie VPS: kind=movie
+ * GET /api/vps/fail-jobs/claim?secret=&kind=series&limit=5&worker=series-vps
+ */
+router.get("/vps/fail-jobs/claim", async (req: any, res: any) => {
+  const secret = String(req.query?.secret || req.headers["x-vps-secret"] || "");
+  const expected = vpsSecret();
+  if (!expected || secret !== expected) {
+    res.status(401).json({ ok: false, error: "unauthorized" });
+    return;
+  }
+  try {
+    const { claimFailJobs } = await import("../lib/mongoCache.js");
+    const jobs = await claimFailJobs({
+      kind: String(req.query?.kind || "movie"),
+      worker: String(req.query?.worker || "vps"),
+      limit: Number(req.query?.limit) || 5,
+      provider: req.query?.provider ? String(req.query.provider) : undefined,
+    });
+    res.json({
+      ok: true,
+      jobs: (jobs || []).map((j: any) => ({
+        id: String(j._id),
+        title: j.title,
+        kind: j.kind,
+        provider: j.targetProvider || j.provider,
+        season: j.season,
+        episode: j.episode,
+      })),
+    });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "claim failed" });
+  }
+});
+
+router.post("/vps/fail-jobs/:id/complete", async (req: any, res: any) => {
+  const secret = String(
+    req.query?.secret || req.body?.secret || req.headers["x-vps-secret"] || ""
+  );
+  const expected = vpsSecret();
+  if (!expected || secret !== expected) {
+    res.status(401).json({ ok: false, error: "unauthorized" });
+    return;
+  }
+  try {
+    const { completeFailJob } = await import("../lib/mongoCache.js");
+    await completeFailJob(
+      String(req.params.id),
+      req.body?.ok !== false && req.body?.success !== false,
+      req.body?.error
+    );
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "complete failed" });
   }
 });
 
