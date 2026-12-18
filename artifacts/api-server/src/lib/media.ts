@@ -87,13 +87,31 @@ const SECRET =
   process.env.VPS_SECRET ||
   "";
 
+type FetchRes = {
+  ok: boolean;
+  status: number;
+  json: () => Promise<any>;
+};
+
 function normalizeSource(raw: string | null | undefined): string {
   const s = String(raw || "movie").toLowerCase().trim();
   if (s === "anime" || s === "animepahe") return "anime";
   if (s === "sports" || s === "sport") return "sports";
-  if (s === "series" || s === "tv" || s === "o2" || s === "o2tvseries") return "series";
-  if (s === "nkiri" || s === "netnaija" || s === "movie") return "movie";
-  return "movie";
+  // series only — o2tvseries removed from active path
+  if (s === "series" || s === "tv" || s === "tvseries") return "series";
+  // movie providers all map to movie channel (aoneroom / nkiri / netnaija / 9jarock)
+  if (
+    s === "nkiri" ||
+    s === "netnaija" ||
+    s === "aoneroom" ||
+    s === "moviebox" ||
+    s === "fz" ||
+    s === "fzmovies" ||
+    s === "9jarock" ||
+    s === "njarock" ||
+    s === "movie"
+  )
+    return "movie";
 }
 
 function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
@@ -157,6 +175,7 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
   };
 }
 
+
 async function logMediaHit(entry: Record<string, any>) {
   try {
     const { logMediaRequest } = await import("./mongoCache.js");
@@ -165,6 +184,7 @@ async function logMediaHit(entry: Record<string, any>) {
     /* optional */
   }
 }
+
 
 /** Live aoneroom resolve via movie VPS — returns CDN urls only (never host website). */
 async function resolveAoneroomFromVps(opts: {
@@ -184,7 +204,7 @@ async function resolveAoneroomFromVps(opts: {
   if (opts.episode != null && opts.episode !== "") q.set("episode", String(opts.episode));
   if (SECRET) q.set("secret", SECRET);
   const url = `${base}/aoneroom/resolve?${q.toString()}`;
-  const r: any = await fetch(url, { signal: AbortSignal.timeout(35000) });
+  const r = await fetch(url, { signal: AbortSignal.timeout(35000) });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok && !j?.ok) {
     throw new Error(j?.error || `aoneroom resolve ${r.status}`);
@@ -206,6 +226,8 @@ export function registerMedia(app: any): void {
       const detailPath = String(req.query?.detailPath || "").trim();
       const season = req.query?.season ?? req.query?.se;
       const episode = req.query?.episode ?? req.query?.ep;
+      const provider = String(req.query?.provider || "aoneroom").toLowerCase();
+      const src = normalizeSource(req.query?.source || "movie");
       if (!title && !(subjectId && detailPath)) {
         res.status(400).json({ ok: false, error: "title or subjectId+detailPath required" });
         return;
@@ -216,18 +238,48 @@ export function registerMedia(app: any): void {
       if (title && (!sid || !dpath)) {
         try {
           const { findCachedMedia } = await import("./mongoCache.js");
-          const rawHit: any = await findCachedMedia({
+          const hit = await findCachedMedia({
             title,
             source: "movie",
             season: String(season || "1"),
             episode: String(episode || "1"),
           });
-          const d = rawHit?.data || {};
-          sid = sid || d.subjectId || rawHit?.subjectId || "";
-          dpath = dpath || d.detailPath || rawHit?.detailPath || "";
+          const d = hit?.data || {};
+          sid = sid || d.subjectId || hit?.subjectId || "";
+          dpath = dpath || d.detailPath || hit?.detailPath || "";
         } catch {
           /* optional */
         }
+      }
+      if (provider && provider !== "aoneroom" && provider !== "moviebox") {
+        // Non-aoneroom: fall through to classic VPS /api/download via /api/media
+        const base = scraperFor(src === "series" ? "series" : "movie");
+        const params = new URLSearchParams();
+        params.set("q", title || sid);
+        params.set("source", src === "series" ? "series" : "movie");
+        params.set("provider", provider);
+        if (season != null) params.set("season", String(season));
+        if (episode != null) params.set("episode", String(episode));
+        if (SECRET) params.set("secret", SECRET);
+        const r = await fetch(`${base}/api/download?${params}`, {
+          signal: AbortSignal.timeout(55000),
+        });
+        const data: any = await r.json().catch(() => ({}));
+        const dl =
+          data?.download || data?.downloadInfo?.url || data?.sources?.[0]?.url;
+        res.json({
+          ok: !!dl,
+          success: !!dl,
+          error: dl ? null : data?.error || "not found",
+          download: dl || null,
+          qualities: dl
+            ? [{ resolution: 480, format: "MP4", url: dl, size: 0 }]
+            : [],
+          captions: [],
+          provider,
+          source: src,
+        });
+        return;
       }
       const out = await resolveAoneroomFromVps({
         title: title || undefined,
@@ -235,6 +287,7 @@ export function registerMedia(app: any): void {
         detailPath: dpath || undefined,
         season,
         episode,
+        subjectType: src === "series" ? 2 : 1,
       });
       // Never expose third-party website — only CDN file urls
       const qualities = Array.isArray(out?.qualities) ? out.qualities : [];
@@ -494,7 +547,7 @@ export function registerMedia(app: any): void {
   app.get("/api/play-hls", (req: any, res: any): void => {
     const raw = String(req.query?.url || "").trim();
     const referer = String(
-      req.query?.referer || "https://megaplay.buzz/"
+      req.query?.referer || "https://videodownloader.site/"
     ).trim();
     const source = normalizeSource(req.query?.source || "movie");
     const base = scraperFor(source);
@@ -502,12 +555,57 @@ export function registerMedia(app: any): void {
       res.status(400).json({ success: false, error: "Missing or invalid url" });
       return;
     }
-    // Same-origin HTTPS proxy — browser never hits CDN cert or mixed-content VPS http
+    // Prefer HLS playlist (not raw MP4 in the player). Segment still proxied same-origin.
+    const playlist =
+      `/api/hls-playlist?url=${encodeURIComponent(raw)}` +
+      `&referer=${encodeURIComponent(referer)}` +
+      `&source=${encodeURIComponent(source)}`;
     const playUrl =
       `/api/stream-proxy?url=${encodeURIComponent(raw)}` +
       `&referer=${encodeURIComponent(referer)}` +
       `&source=${encodeURIComponent(source)}`;
-    res.json({ success: true, playUrl, referer, routedTo: base });
+    res.json({
+      success: true,
+      playUrl: playlist,
+      directProxy: playUrl,
+      hls: true,
+      referer,
+      routedTo: base,
+    });
+  });
+
+  /**
+   * Single-file HLS wrapper: player loads m3u8; media goes through stream-proxy (inline).
+   * Not a full ffmpeg re-encode — stops casual "save video as" on raw MP4 URL in the player.
+   * Download path remains /api/proxy-download (attachment).
+   */
+  app.get("/api/hls-playlist", (req: any, res: any): void => {
+    const raw = String(req.query?.url || "").trim();
+    const referer = String(
+      req.query?.referer || "https://videodownloader.site/"
+    ).trim();
+    const source = normalizeSource(req.query?.source || "movie");
+    if (!raw || !/^https?:\/\//i.test(raw)) {
+      res.status(400).type("text/plain").send("missing url");
+      return;
+    }
+    const seg =
+      `/api/stream-proxy?url=${encodeURIComponent(raw)}` +
+      `&referer=${encodeURIComponent(referer)}` +
+      `&source=${encodeURIComponent(source)}`;
+    // Absolute path relative to this host — browsers resolve against API origin
+    const body =
+      "#EXTM3U\n" +
+      "#EXT-X-VERSION:3\n" +
+      "#EXT-X-TARGETDURATION:36000\n" +
+      "#EXT-X-MEDIA-SEQUENCE:0\n" +
+      "#EXT-X-PLAYLIST-TYPE:VOD\n" +
+      "#EXTINF:36000.0,\n" +
+      seg +
+      "\n#EXT-X-ENDLIST\n";
+    res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+    res.setHeader("Cache-Control", "no-store");
+    res.send(body);
   });
 
   /**
