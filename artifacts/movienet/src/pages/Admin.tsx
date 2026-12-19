@@ -122,6 +122,7 @@ export function Admin() {
     "us" | "kr" | "cn" | "jp" | "all"
   >("us");
   const [movieProvider, setMovieProvider] = useState<string>("aoneroom");
+  const [providerModal, setProviderModal] = useState<"movie" | "series" | null>(null);
   const [seriesProvider, setSeriesProvider] = useState<string>("aoneroom");
   const [failLog, setFailLog] = useState<FailLogItem[]>([]);
   const [movieCatalog, setMovieCatalog] = useState<
@@ -1161,7 +1162,69 @@ export function Admin() {
             <AdminSupport />
           </div>
         )}
-      </div>
+      
+      {providerModal && (
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-950 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <p className="font-semibold text-white">
+                Select endpoint — {providerModal === "movie" ? "Movies" : "Series"}
+              </p>
+              <button
+                type="button"
+                className="text-zinc-500 text-sm"
+                onClick={() => setProviderModal(null)}
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-zinc-500">
+              Same style as quality picker. Pick one source, then Start.
+            </p>
+            <div className="grid grid-cols-1 gap-2">
+              {(providerModal === "movie" ? MOVIE_PROVIDERS : SERIES_PROVIDERS).map((pr) => {
+                const selected =
+                  providerModal === "movie"
+                    ? movieProvider === pr.id
+                    : seriesProvider === pr.id;
+                return (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    onClick={() =>
+                      providerModal === "movie"
+                        ? setMovieProvider(pr.id)
+                        : setSeriesProvider(pr.id)
+                    }
+                    className={`rounded-xl border px-4 py-3 text-left transition ${
+                      selected
+                        ? "border-primary bg-primary/15 text-white"
+                        : "border-white/10 bg-zinc-900 text-zinc-300"
+                    }`}
+                  >
+                    <div className="font-semibold text-sm">{pr.label}</div>
+                    <div className="text-[10px] text-zinc-500">{pr.id}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const kind = providerModal;
+                setProviderModal(null);
+                void startCrawl(kind === "series" ? "tv" : "movie");
+              }}
+              className="w-full rounded-full bg-primary hover:bg-primary/90 py-3 text-sm font-bold text-white"
+            >
+              Start
+            </button>
+          </div>
+        </div>
+      )}
+
+</div>
     </div>
   );
 }
