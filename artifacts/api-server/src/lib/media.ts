@@ -121,8 +121,10 @@ function normalizeSource(raw: string | null | undefined): string {
     s === "9jarock" ||
     s === "njarock" ||
     s === "movie"
-  )
+  ) {
     return "movie";
+  }
+  return "movie";
 }
 
 function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
@@ -204,6 +206,7 @@ async function resolveAoneroomFromVps(opts: {
   detailPath?: string;
   season?: string | number;
   episode?: string | number;
+  subjectType?: string | number;
 }): Promise<any> {
   const base = movieBase();
   if (!base) throw new Error("movie VPS not configured");
@@ -213,9 +216,12 @@ async function resolveAoneroomFromVps(opts: {
   if (opts.detailPath) q.set("detailPath", String(opts.detailPath));
   if (opts.season != null && opts.season !== "") q.set("season", String(opts.season));
   if (opts.episode != null && opts.episode !== "") q.set("episode", String(opts.episode));
+  if (opts.subjectType != null && opts.subjectType !== "") {
+    q.set("subjectType", String(opts.subjectType));
+  }
   if (SECRET) q.set("secret", SECRET);
   const url = `${base}/aoneroom/resolve?${q.toString()}`;
-  const r = await fetch(url, { signal: AbortSignal.timeout(35000) });
+  const r: any = await fetch(url, { signal: AbortSignal.timeout(35000) } as any);
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok && !j?.ok) {
     throw new Error(j?.error || `aoneroom resolve ${r.status}`);
@@ -256,8 +262,8 @@ export function registerMedia(app: any): void {
             episode: String(episode || "1"),
           });
           const d = hit?.data || {};
-          sid = sid || d.subjectId || hit?.subjectId || "";
-          dpath = dpath || d.detailPath || hit?.detailPath || "";
+          sid = sid || String(d.subjectId || "") || "";
+          dpath = dpath || String(d.detailPath || "") || "";
         } catch {
           /* optional */
         }
@@ -272,9 +278,9 @@ export function registerMedia(app: any): void {
         if (season != null) params.set("season", String(season));
         if (episode != null) params.set("episode", String(episode));
         if (SECRET) params.set("secret", SECRET);
-        const r = await fetch(`${base}/api/download?${params}`, {
+        const r: any = await fetch(`${base}/api/download?${params}`, {
           signal: AbortSignal.timeout(55000),
-        });
+        } as any);
         const data: any = await r.json().catch(() => ({}));
         const dl =
           data?.download || data?.downloadInfo?.url || data?.sources?.[0]?.url;
