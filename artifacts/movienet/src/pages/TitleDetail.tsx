@@ -524,49 +524,27 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
               </div>
             )}
 
-            {/* Movies: quality download packs */}
-            {type === "movie" && data.isReleased && data.downloadLinks && data.downloadLinks.length > 0 && (
+            {/* Movies: single Download → /download (quality UI only if aoneroom) */}
+            {type === "movie" && data.isReleased && (
               <div className="mt-8">
                 <h3 className="text-lg font-bold font-display text-white mb-1">Downloads</h3>
-                <p className="text-xs text-zinc-500 mb-4">Resolves a direct file when available</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {data.downloadLinks.map((link: any, i: number) => {
-                    // Nkiri resolves the real file — do not pass Curious CDN urls
-                    const params = new URLSearchParams({
-                      title: data.title,
-                      quality: link.quality,
-                      size: link.size ?? "",
-                      format: link.format ?? "MKV",
-                      id: String(id),
-                      year: data.year != null ? String(data.year) : "",
-                      poster: data.posterUrl ?? "",
-                      back: `/title/${data.type}/${data.id}`,
-                    });
-                    return (
-                      <Link
-                        key={i}
-                        href={`/download?${params.toString()}`}
-                        className="flex items-center justify-between bg-zinc-900 hover:bg-zinc-800 p-4 rounded-xl border border-white/5 transition-all group hover:border-primary/30 hover:shadow-lg hover:shadow-primary/5"
-                      >
-                        <div className="flex flex-col gap-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-white group-hover:text-primary transition-colors">{link.quality}</span>
-                            {(link.seeds ?? 0) > 0 && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/10 text-green-400 border border-green-500/20 font-medium">
-                                {link.seeds} seeds
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-xs text-zinc-500">{link.format} • {link.size}</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Zap className="w-4 h-4 text-zinc-600 group-hover:text-primary transition-colors" />
-                          <Download className="w-5 h-5 text-zinc-400 group-hover:text-primary transition-colors" />
-                        </div>
-                      </Link>
-                    );
-                  })}
-                </div>
+                <p className="text-xs text-zinc-500 mb-4">
+                  Opens quality + subtitle picker when VideoDownloader has the title; otherwise normal resolve.
+                </p>
+                <Link
+                  href={`/download?${new URLSearchParams({
+                    title: data.title,
+                    id: String(id),
+                    year: data.year != null ? String(data.year) : "",
+                    poster: data.posterUrl ?? "",
+                    back: `/title/${data.type}/${data.id}`,
+                    type: "movie",
+                    source: "movie",
+                  }).toString()}`}
+                  className="inline-flex items-center justify-center gap-2 w-full sm:w-auto rounded-full bg-primary hover:bg-primary/90 text-white font-bold px-8 py-3"
+                >
+                  <Download className="w-5 h-5" /> Download
+                </Link>
               </div>
             )}
 
@@ -578,6 +556,7 @@ export function TitleDetail({ type, id }: { type: 'movie' | 'anime' | 'series', 
         </div>
 
         {/* Similar Titles */}
+
         {data.similar && data.similar.length > 0 && (
           <div className="mt-12">
             <h3 className="text-2xl font-display font-bold text-white mb-6">You Might Also Like</h3>
