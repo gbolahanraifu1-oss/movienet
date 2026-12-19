@@ -52,8 +52,12 @@ function secureUrl(url: string) {
 function openDirect(url: string) {
   const href = secureUrl(url);
   if (!href) return;
-  // Block accidental host website redirects
-  if (/videodownloader\.site|downloadwella\.com|thefzmovies\.com/i.test(href)) {
+  // Never send the browser to CDN or third-party hosts — proxy only
+  if (
+    /videodownloader\.site|downloadwella\.com|thefzmovies\.com|hakunaymatata\.com|aoneroom\.com/i.test(
+      href
+    )
+  ) {
     return;
   }
   const w = window.open(href, "_blank", "noopener,noreferrer");
@@ -240,9 +244,12 @@ export function DownloadPage() {
     )}&source=${encodeURIComponent(scraperSource)}`;
     try {
       await safeProxyDownload(proxy, filename);
-    } catch {
-      // last resort: open CDN in new tab (still not videodownloader.site)
-      openDirect(href);
+    } catch (e: any) {
+      const msg = e?.message || "Download failed";
+      if (/429|too many/i.test(msg)) {
+        throw new Error("CDN rate limit (429). Wait a minute and try again — file is proxied, do not open CDN link.");
+      }
+      throw e;
     }
   }
 
