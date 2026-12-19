@@ -58,6 +58,7 @@ type EpStatus = {
 /** Active scrape/resolve providers — o2tvseries removed; old FZ create-link removed */
 /** Movies: 4 endpoints — VideoDownloader, Nkiri, NetNaija, new FZ (landing) */
 const MOVIE_PROVIDERS = [
+  { id: "all", label: "All endpoints (chain)", live: true },
   { id: "aoneroom", label: "VideoDownloader (aoneroom)", live: true },
   { id: "nkiri", label: "Nkiri", live: true },
   { id: "netnaija", label: "NetNaija", live: true },
@@ -66,6 +67,7 @@ const MOVIE_PROVIDERS = [
 
 /** Series: 3 endpoints — tvseries.in, new FZ, VideoDownloader */
 const SERIES_PROVIDERS = [
+  { id: "all", label: "All endpoints (chain)", live: true },
   { id: "tvseries", label: "tvseries.in", live: true },
   { id: "fz", label: "FZ (new / series)", live: true },
   { id: "aoneroom", label: "VideoDownloader (aoneroom)", live: true },
@@ -650,7 +652,7 @@ export function Admin() {
                 onClick={() => startCrawl("all")}
                 className="rounded-xl bg-emerald-600 disabled:opacity-40 px-4 py-2 text-sm font-semibold flex items-center gap-2"
               >
-                <Play className="w-4 h-4" /> Start movie + series
+                Start both (after Next picks)
               </button>
               <button
                 type="button"
@@ -720,43 +722,6 @@ export function Admin() {
             </div>
 
             
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-3 mb-4">
-              <p className="text-sm font-semibold text-zinc-200">Resolve / crawl provider</p>
-              <p className="text-xs text-zinc-500">
-                Pick which backend to call — not a random fetch. Movies: VideoDownloader · Nkiri · NetNaija · FZ (new). Series: tvseries.in · FZ · VideoDownloader.
-              </p>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <label className="block text-xs text-zinc-400">
-                  Movies
-                  <select
-                    value={movieProvider}
-                    onChange={(e) => setMovieProvider(e.target.value)}
-                    className="mt-1 w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm text-white"
-                  >
-                    {MOVIE_PROVIDERS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}{p.live ? "" : " (soon)"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block text-xs text-zinc-400">
-                  Series
-                  <select
-                    value={seriesProvider}
-                    onChange={(e) => setSeriesProvider(e.target.value)}
-                    className="mt-1 w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm text-white"
-                  >
-                    {SERIES_PROVIDERS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}{p.live ? "" : " (soon)"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </div>
-
             <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-3 mb-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-zinc-200">Fail log — move to another endpoint</p>
@@ -988,7 +953,7 @@ export function Admin() {
                         onClick={() => startCrawl(key)}
                         className="w-full flex items-center justify-center gap-2 rounded-xl bg-violet-600 disabled:opacity-40 hover:bg-violet-500 py-2.5 text-sm font-semibold"
                       >
-                        <Play className="w-4 h-4" /> Start {label}
+                        Next — {label}
                       </button>
                     </div>
 
@@ -1168,7 +1133,7 @@ export function Admin() {
           <div className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-950 p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <p className="font-semibold text-white">
-                Select endpoint — {providerModal === "movie" ? "Movies" : "Series"}
+                Choose endpoint — {providerModal === "movie" ? "Movies" : "Series"}
               </p>
               <button
                 type="button"
@@ -1179,7 +1144,7 @@ export function Admin() {
               </button>
             </div>
             <p className="text-xs text-zinc-500">
-              Same style as quality picker. Pick one source, then Start.
+              Pick endpoint (or All). Then Start — crawler chains on fail.
             </p>
             <div className="grid grid-cols-1 gap-2">
               {(providerModal === "movie" ? MOVIE_PROVIDERS : SERIES_PROVIDERS).map((pr) => {
