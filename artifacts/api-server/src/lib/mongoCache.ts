@@ -711,3 +711,35 @@ export async function deleteFailJob(id: string): Promise<boolean> {
     return false;
   }
 }
+
+
+/** Delete only old fzmovies.host / FzMovies.host docs (movies + series). */
+export async function purgeOldFzFromMongo(): Promise<{
+  ok: boolean;
+  error?: string;
+  movies: number;
+  series: number;
+}> {
+  const database = await getMongoDb();
+  if (!database) return { ok: false, error: "mongo not configured", movies: 0, series: 0 };
+  const filter = {
+    $or: [
+      { source: { $regex: "fzmovies\\.host", $options: "i" } },
+      { "data.source": { $regex: "fzmovies\\.host", $options: "i" } },
+      { "data.referer": { $regex: "fzmovies\\.host", $options: "i" } },
+      { source: { $regex: "FzMovies\\.host", $options: "i" } },
+      { "data.source": { $regex: "FzMovies\\.host", $options: "i" } },
+    ],
+  };
+  try {
+    const m = await database.collection(COLS.movie || "movies").deleteMany(filter);
+    const s = await database.collection(COLS.series || "series").deleteMany(filter);
+    return {
+      ok: true,
+      movies: m.deletedCount || 0,
+      series: s.deletedCount || 0,
+    };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || "purge failed", movies: 0, series: 0 };
+  }
+}
