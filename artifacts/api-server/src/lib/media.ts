@@ -132,7 +132,20 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
     data?.downloadInfo?.url ||
     data?.download ||
     data?.sources?.[0]?.url ||
+    data?.downloadwellaUrl ||
+    data?.pageUrl ||
+    data?.redirectUrl ||
+    data?.moviePageUrl ||
     null;
+  const landing =
+    data?.downloadwellaUrl ||
+    data?.pageUrl ||
+    data?.redirectUrl ||
+    data?.moviePageUrl ||
+    null;
+  const isLanding =
+    !!landing &&
+    (!data?.download || /downloadwella|thenkiri|netnaija|thefzmovies/i.test(String(download || landing)));
   let stream = data?.stream || null;
   if (stream && typeof stream === "object" && !stream.url && download) {
     stream = { ...stream, url: download };
@@ -176,6 +189,8 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
     type: data?.type || null,
     mode: resolvedMode,
     download,
+    landing: landing || null,
+    isLanding: !!isLanding,
     downloadInfo: data?.downloadInfo || (download ? { url: download } : null),
     stream,
     sources: data?.sources || (download ? [{ url: download }] : []),
