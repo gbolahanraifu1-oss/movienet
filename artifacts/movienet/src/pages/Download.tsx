@@ -199,38 +199,39 @@ export function DownloadPage() {
   }, [status]);
 
   async function safeProxyDownload(proxyUrl: string, filename: string) {
-    const r = await fetch(proxyUrl, { credentials: "include" });
-    const ct = (r.headers.get("content-type") || "").toLowerCase();
-    if (!r.ok || ct.includes("application/json") || ct.includes("text/html")) {
-      let msg = "Download failed — link may have expired.";
-      try {
-        if (ct.includes("json")) {
-          const j = await r.json();
-          msg = j?.message || j?.error || msg;
+    // Never buffer full video in JS (mobile hangs at 200 + 100s). Browser downloads via navigation.
+    // Optional short HEAD probe for clear errors (ignore if HEAD unsupported).
+    try {
+      const probe = await fetch(proxyUrl, {
+        credentials: "include",
+        method: "HEAD",
+        signal: AbortSignal.timeout(12000),
+      });
+      const ct = (probe.headers.get("content-type") || "").toLowerCase();
+      if (probe.ok && (ct.includes("application/json") || ct.includes("text/html"))) {
+        throw new Error("Link expired or host returned a webpage");
+      }
+      if (!probe.ok && probe.status !== 405 && probe.status !== 501) {
+        // 405 = HEAD not allowed — still try download
+        if (probe.status === 429) throw new Error("CDN rate limit (429). Wait and retry.");
+        if (probe.status >= 400 && probe.status !== 405) {
+          throw new Error(`Upstream ${probe.status}`);
         }
-      } catch {
-        /* ignore */
       }
-      throw new Error(msg);
-    }
-    const blob = await r.blob();
-    if ((blob.type || "").includes("html") || blob.size < 2000) {
-      const text = await blob.text().catch(() => "");
-      if (
-        /<html|create download link|downloadwella|videodownloader/i.test(text) ||
-        blob.size < 2000
-      ) {
-        throw new Error("Host returned a webpage, not a video file. Try again.");
+    } catch (e: any) {
+      if (e?.name === "TimeoutError") {
+        /* continue to download attempt */
+      } else if (/429|expired|webpage|Upstream/i.test(String(e?.message || ""))) {
+        throw e;
       }
     }
-    const obj = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = obj;
-    a.download = filename;
+    a.href = proxyUrl;
+    a.setAttribute("download", filename || "video.mp4");
+    a.rel = "noopener";
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(obj), 4000);
   }
 
   async function downloadUrlFile(url: string, filename: string) {
@@ -323,6 +324,19 @@ export function DownloadPage() {
         data?.sources?.[0]?.url ||
         "";
 
+      // Landing host (Nkiri / NetNaija / FZ) — open create-download page
+      const land =
+        data?.landing ||
+        data?.downloadwellaUrl ||
+        data?.pageUrl ||
+        (downloadUrl && /downloadwella|thenkiri|netnaija|thefzmovies/i.test(String(downloadUrl))
+          ? downloadUrl
+          : null);
+      if (land && !/\.(mp4|mkv|webm)(\?|$)/i.test(String(land))) {
+        window.location.href = String(land);
+        setStatus("done");
+        return;
+      }
       if (!res.ok || !data?.success || !downloadUrl) {
         setStatus("error");
         setErrorMsg(
