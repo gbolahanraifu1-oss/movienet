@@ -692,6 +692,33 @@ router.delete("/admin/fail-jobs/:id", requireAdmin, async (req: any, res: any) =
  * VPS pull (shared secret) — series VPS: kind=series, movie VPS: kind=movie
  * GET /api/vps/fail-jobs/claim?secret=&kind=series&limit=5&worker=series-vps
  */
+
+/** VPS → Mongo fail log (shared secret, no Clerk) */
+router.post("/vps/fail-jobs", async (req: any, res: any) => {
+  const secret = String(
+    req.query?.secret || req.body?.secret || req.headers["x-vps-secret"] || ""
+  );
+  const expected = vpsSecret();
+  if (!expected || secret !== expected) {
+    res.status(401).json({ ok: false, error: "unauthorized" });
+    return;
+  }
+  try {
+    const { createFailJob } = await import("../lib/mongoCache.js");
+    const r = await createFailJob({
+      title: req.body?.title,
+      kind: req.body?.kind,
+      provider: req.body?.provider,
+      error: req.body?.error,
+      season: req.body?.season,
+      episode: req.body?.episode,
+    });
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "create failed" });
+  }
+});
+
 router.get("/vps/fail-jobs/claim", async (req: any, res: any) => {
   const secret = String(req.query?.secret || req.headers["x-vps-secret"] || "");
   const expected = vpsSecret();
