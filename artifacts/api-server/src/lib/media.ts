@@ -87,6 +87,23 @@ const SECRET =
   process.env.VPS_SECRET ||
   "";
 
+type FetchRes = {
+  ok: boolean;
+  status: number;
+  json: () => Promise<any>;
+};
+
+function isAoneroomCdn(url: string): boolean {
+  return /hakunaymatata\.com|aoneroom\.com|videodownloader\.site/i.test(url);
+}
+
+/** Correct Referer so CDN does not 403/429 as anonymous browser */
+function cdnReferer(url: string, fallback?: string): string {
+  if (isAoneroomCdn(url)) return "https://videodownloader.site/";
+  if (fallback && /^https?:\/\//i.test(fallback)) return fallback;
+  return "https://videodownloader.site/";
+}
+
 function normalizeSource(raw: string | null | undefined): string {
   const s = String(raw || "movie").toLowerCase().trim();
   if (s === "anime" || s === "animepahe") return "anime";
@@ -104,10 +121,8 @@ function normalizeSource(raw: string | null | undefined): string {
     s === "9jarock" ||
     s === "njarock" ||
     s === "movie"
-  ) {
+  )
     return "movie";
-  }
-  return "movie";
 }
 
 function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
@@ -171,6 +186,7 @@ function normalizePayload(data: any, fallbackTitle = ""): Record<string, any> {
   };
 }
 
+
 async function logMediaHit(entry: Record<string, any>) {
   try {
     const { logMediaRequest } = await import("./mongoCache.js");
@@ -180,6 +196,7 @@ async function logMediaHit(entry: Record<string, any>) {
   }
 }
 
+
 /** Live aoneroom resolve via movie VPS — returns CDN urls only (never host website). */
 async function resolveAoneroomFromVps(opts: {
   title?: string;
@@ -187,7 +204,6 @@ async function resolveAoneroomFromVps(opts: {
   detailPath?: string;
   season?: string | number;
   episode?: string | number;
-  subjectType?: number;
 }): Promise<any> {
   const base = movieBase();
   if (!base) throw new Error("movie VPS not configured");
@@ -197,10 +213,9 @@ async function resolveAoneroomFromVps(opts: {
   if (opts.detailPath) q.set("detailPath", String(opts.detailPath));
   if (opts.season != null && opts.season !== "") q.set("season", String(opts.season));
   if (opts.episode != null && opts.episode !== "") q.set("episode", String(opts.episode));
-  if (opts.subjectType != null) q.set("subjectType", String(opts.subjectType));
   if (SECRET) q.set("secret", SECRET);
   const url = `${base}/aoneroom/resolve?${q.toString()}`;
-  const r: any = await fetch(url, { signal: AbortSignal.timeout(35000) });
+  const r = await fetch(url, { signal: AbortSignal.timeout(35000) });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok && !j?.ok) {
     throw new Error(j?.error || `aoneroom resolve ${r.status}`);
@@ -234,15 +249,15 @@ export function registerMedia(app: any): void {
       if (title && (!sid || !dpath)) {
         try {
           const { findCachedMedia } = await import("./mongoCache.js");
-          const rawHit: any = await findCachedMedia({
+          const hit = await findCachedMedia({
             title,
             source: "movie",
             season: String(season || "1"),
             episode: String(episode || "1"),
           });
-          const d = rawHit?.data || {};
-          sid = sid || d.subjectId || rawHit?.subjectId || "";
-          dpath = dpath || d.detailPath || rawHit?.detailPath || "";
+          const d = hit?.data || {};
+          sid = sid || d.subjectId || hit?.subjectId || "";
+          dpath = dpath || d.detailPath || hit?.detailPath || "";
         } catch {
           /* optional */
         }
@@ -257,7 +272,7 @@ export function registerMedia(app: any): void {
         if (season != null) params.set("season", String(season));
         if (episode != null) params.set("episode", String(episode));
         if (SECRET) params.set("secret", SECRET);
-        const r: any = await fetch(`${base}/api/download?${params}`, {
+        const r = await fetch(`${base}/api/download?${params}`, {
           signal: AbortSignal.timeout(55000),
         });
         const data: any = await r.json().catch(() => ({}));
@@ -680,19 +695,41 @@ export function registerMedia(app: any): void {
    * GET /api/proxy-download?url=&filename=
    * Forces download (attachment) — not inline play.
    */
+
+  /** Browser GET — purge old fzmovies.host from Mongo (secret) */
+  app.get("/api/admin/mongo-purge-old-fz", async (req: any, res: any): Promise<void> => {
+    const secret = String(req.query?.secret || req.headers["x-vps-secret"] || "");
+    if (!SECRET || secret !== SECRET) {
+      res.status(401).json({ ok: false, error: "unauthorized" });
+      return;
+    }
+    try {
+      const { purgeOldFzFromMongo } = await import("./mongoCache.js");
+      const r = await purgeOldFzFromMongo();
+      res.json(r);
+    } catch (e: any) {
+      res.status(500).json({ ok: false, error: e?.message || "purge failed" });
+    }
+  });
+
   app.get("/api/proxy-download", async (req: any, res: any): Promise<void> => {
     const raw = String(req.query?.url || "").trim();
     const filename = String(req.query?.filename || "video.mp4")
       .replace(/[^\w.\-]+/g, "_")
       .slice(0, 120) || "video.mp4";
-    const referer = String(req.query?.referer || "https://megaplay.buzz/").trim();
     const source = normalizeSource(req.query?.source || "movie");
+    const referer = cdnReferer(
+      raw,
+      String(req.query?.referer || "").trim() || undefined
+    );
     if (!raw || !/^https?:\/\//i.test(raw)) {
       res.status(400).json({ success: false, error: "Missing or invalid url" });
       return;
     }
     try {
-      const base = scraperFor(source);
+      // Prefer movie VPS stream proxy (handles large files + CDN headers)
+      const base =
+        scraperFor(isAoneroomCdn(raw) ? "movie" : source) || scraperFor("movie");
       let upstream: any = null;
       if (base) {
         const vpsUrl =
@@ -701,8 +738,13 @@ export function registerMedia(app: any): void {
           `&referer=${encodeURIComponent(referer)}`;
         try {
           upstream = await fetch(vpsUrl, {
-            headers: { "User-Agent": "Mozilla/5.0", Referer: referer },
-            signal: AbortSignal.timeout(120000),
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
+              Referer: referer,
+              Origin: "https://videodownloader.site",
+            },
+            signal: AbortSignal.timeout(180000),
             redirect: "follow",
           } as any);
         } catch {
@@ -712,18 +754,26 @@ export function registerMedia(app: any): void {
       if (!upstream || !upstream.ok) {
         upstream = await fetch(raw, {
           headers: {
-            "User-Agent": "Mozilla/5.0",
+            "User-Agent":
+              "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
             Referer: referer,
+            Origin: "https://videodownloader.site",
             Accept: "*/*",
           },
-          signal: AbortSignal.timeout(120000),
+          signal: AbortSignal.timeout(180000),
           redirect: "follow",
         } as any);
       }
       if (!upstream || !upstream.ok) {
-        res.status(upstream?.status || 502).json({
+        const st = upstream?.status || 502;
+        res.status(st).json({
           success: false,
           error: "Upstream download failed",
+          status: st,
+          hint:
+            st === 429
+              ? "CDN rate limit — wait 1–2 min and retry"
+              : "Link may be expired; open Download again to re-resolve",
         });
         return;
       }
