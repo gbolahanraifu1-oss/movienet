@@ -223,8 +223,24 @@ async function resolveAoneroomFromVps(opts: {
   episode?: string | number;
   subjectType?: string | number;
 }): Promise<any> {
+  // 1) Prefer direct aoneroom API on this server (works when movie VPS is offline)
+  //    Uses Mongo subjectId/detailPath when provided, else title search.
+  try {
+    const { resolveAoneroomDirect } = await import("./aoneroomResolve.js");
+    const direct = await resolveAoneroomDirect(opts);
+    if (direct?.success && (direct.download || (direct.qualities && direct.qualities.length))) {
+      return direct;
+    }
+    // keep going to VPS if direct miss (optional)
+  } catch (e: any) {
+    // fall through to VPS
+  }
+
+  // 2) Fallback: movie VPS proxy
   const base = movieBase();
-  if (!base) throw new Error("movie VPS not configured");
+  if (!base) {
+    throw new Error("aoneroom direct failed and movie VPS not configured");
+  }
   const q = new URLSearchParams();
   if (opts.title) q.set("title", String(opts.title));
   if (opts.subjectId) q.set("subjectId", String(opts.subjectId));
