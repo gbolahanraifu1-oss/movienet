@@ -238,14 +238,17 @@ function vpsSecret() {
   return process.env.API_SECRET || process.env.VPS_SECRET || process.env.MOVIE_API_SECRET || "";
 }
 
-async function vpsFetch(pathAndQuery: string, type?: string) {
+async function vpsFetch(pathAndQuery: string, type?: string, timeoutMs = 25000) {
   const fetchFn = (globalThis as any).fetch as (input: string, init?: any) => Promise<any>;
   const base = vpsBaseFor(type);
   if (!base) {
     return { ok: false, status: 0, data: { error: "VPS base not configured" }, base: "" };
   }
   const url = `${base}${pathAndQuery.startsWith("/") ? pathAndQuery : "/" + pathAndQuery}`;
-  const r = await fetchFn(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout?.(25000) });
+  const r = await fetchFn(url, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout?.(timeoutMs),
+  });
   const text = await r.text();
   let data: any = null;
   try {
@@ -446,7 +449,8 @@ router.post("/admin/crawler/migrate-local", requireAdmin, async (req: any, res: 
       return;
     }
     const q = `/admin/mongo-migrate-local?secret=${encodeURIComponent(secret)}`;
-    const { ok, status, data, base } = await vpsFetch(q, type);
+    // Migrate can take a long time on large caches
+    const { ok, status, data, base } = await vpsFetch(q, type, 120000);
     res.status(ok ? 200 : status || 502).json({
       ok: !!(ok && (data?.ok !== false)),
       ...(data || {}),
