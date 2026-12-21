@@ -694,8 +694,17 @@ export function registerMedia(app: any): void {
       res.setHeader("Content-Disposition", "inline");
       res.setHeader("Cache-Control", "public, max-age=300");
       res.setHeader("Access-Control-Allow-Origin", "*");
-      const len = upstream.headers.get("content-length");
-      if (len) res.setHeader("Content-Length", len);
+      const len =
+        upstream.headers.get("content-length") ||
+        (() => {
+          const cr = upstream.headers.get("content-range");
+          const m = cr && /\/(\d+)\s*$/.exec(cr);
+          return m ? m[1] : null;
+        })();
+      if (len) {
+        res.setHeader("Content-Length", len);
+        res.setHeader("Accept-Ranges", "bytes");
+      }
       res.status(200);
       const body: any = upstream.body;
       if (body && typeof body.getReader === "function") {
@@ -703,6 +712,7 @@ export function registerMedia(app: any): void {
         (Readable as any).fromWeb(body).pipe(res);
       } else {
         const buf = Buffer.from(await upstream.arrayBuffer());
+        if (!len) res.setHeader("Content-Length", String(buf.length));
         res.end(buf);
       }
     } catch (e: any) {
@@ -815,8 +825,17 @@ export function registerMedia(app: any): void {
         `attachment; filename="${filename.replace(/"/g, "")}"`
       );
       res.setHeader("Cache-Control", "no-store");
-      const len = upstream.headers.get("content-length");
-      if (len) res.setHeader("Content-Length", len);
+      const len =
+        upstream.headers.get("content-length") ||
+        (() => {
+          const cr = upstream.headers.get("content-range");
+          const m = cr && /\/(\d+)\s*$/.exec(cr);
+          return m ? m[1] : null;
+        })();
+      if (len) {
+        res.setHeader("Content-Length", len);
+        res.setHeader("Accept-Ranges", "bytes");
+      }
       res.status(200);
       const body: any = upstream.body;
       if (body && typeof body.getReader === "function") {
@@ -824,6 +843,7 @@ export function registerMedia(app: any): void {
         (Readable as any).fromWeb(body).pipe(res);
       } else {
         const buf = Buffer.from(await upstream.arrayBuffer());
+        if (!len) res.setHeader("Content-Length", String(buf.length));
         res.end(buf);
       }
     } catch (e: any) {
