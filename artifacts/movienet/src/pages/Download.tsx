@@ -41,6 +41,18 @@ function fileBase(title: string) {
   return base || "download";
 }
 
+/** Always one extension: .mp4 or .mkv or .srt — never .mp4.mkv */
+function videoFilename(title: string, quality?: number | string | null, format?: string | null) {
+  const base = fileBase(title);
+  const fmt = String(format || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const ext = fmt === "mkv" ? "mkv" : fmt === "webm" ? "webm" : "mp4";
+  if (quality != null && quality !== "") {
+    return `${base}.${quality}p.${ext}`;
+  }
+  return `${base}.${ext}`;
+}
+
+
 function secureUrl(url: string) {
   const u = String(url || "").trim();
   if (!u) return "";
@@ -266,7 +278,7 @@ export function DownloadPage() {
         if (!q?.url) throw new Error("No quality selected");
         const fn = fileBase(resolvedTitle);
         setFinalUrl(secureUrl(q.url));
-        await downloadUrlFile(q.url, `${fn}.${q.resolution}p.mp4`);
+        await downloadUrlFile(q.url, videoFilename(resolvedTitle, q.resolution, q.format));
         if (pickCap) {
           const cap = captions.find((c) => c.lan === pickCap);
           if (cap?.url) {
@@ -361,10 +373,10 @@ export function DownloadPage() {
       const proxy =
         (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
         `/api/proxy-download?url=${encodeURIComponent(direct)}&filename=${encodeURIComponent(
-          fn + ".mp4"
+          videoFilename(data?.title || cleanTitle, null, data?.format)
         )}&source=${encodeURIComponent(scraperSource)}`;
       try {
-        await safeProxyDownload(proxy, fn + ".mp4");
+        await safeProxyDownload(proxy, videoFilename(data?.title || cleanTitle, null, data?.format));
       } catch {
         openDirect(direct);
       }
