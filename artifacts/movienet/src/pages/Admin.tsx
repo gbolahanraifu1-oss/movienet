@@ -137,7 +137,7 @@ export function Admin() {
     error?: string | null;
     db?: string;
   } | null>(null);
-  const [pages, setPages] = useState(3);
+  const [pages, setPages] = useState("3");
   const [startPages, setStartPages] = useState({ movie: "", tv: "", anime: "" });
   const [seriesCatalog, setSeriesCatalog] = useState<"us" | "kr" | "cn" | "jp" | "all">("us");
   const [movieProvider, setMovieProvider] = useState<string>("aoneroom");
@@ -249,6 +249,16 @@ export function Admin() {
     return () => clearInterval(id);
   }, [tab, me, loadCrawl]);
 
+  // Lock background scroll while endpoint modal is open (avoids dock + scroll fight)
+  useEffect(() => {
+    if (!providerModal) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [providerModal]);
+
   function parseStartPage(raw: string): number {
     const n = parseInt(String(raw || "").trim(), 10);
     if (!Number.isFinite(n) || n < 1) return 1;
@@ -266,7 +276,7 @@ export function Admin() {
         method: "POST",
         body: JSON.stringify({
           type: t0,
-          pages,
+          pages: Math.max(1, parseInt(String(pages).trim(), 10) || 3),
           startPage: parseStartPage(startPages[key] || ""),
           catalog: t0 === "tv" ? seriesCatalog : t0 === "movie" ? movieCatalog : undefined,
           originCountry:
@@ -315,24 +325,29 @@ export function Admin() {
         method: "POST",
         body: JSON.stringify({ type: kind === "series" ? "tv" : kind }),
       });
+      const count = d?.count ?? d?.data?.count;
       setOkMsg(
-        d?.message ||
-          d?.ok
-          ? `Migrate ${kind}: ${d.count ?? d?.data?.count ?? "ok"}`
-          : JSON.stringify(d)
+        d?.ok !== false
+          ? `Migrate ${kind} OK${count != null ? ` · ${count} entries` : ""} → ${d?.routedTo || "VPS"}`
+          : d?.error || "Migrate finished with errors"
       );
     } catch (e: any) {
-      // Fallback: open VPS path via status base if API route missing
+      const msg = String(e?.message || "");
       try {
         const st = await api("/api/admin/crawler/status");
         const ep = st?.endpoints?.[kind === "series" ? "tv" : "movie"];
         const base = ep?.routedTo;
-        if (!base) throw e;
-        setOkMsg(
-          `Open on VPS: ${base}/admin/mongo-migrate-local?secret=YOUR_SECRET (API migrate route missing: ${e?.message})`
-        );
+        if (base && /timeout|aborted|504|502/i.test(msg)) {
+          setOkMsg(
+            `Migrate still running on VPS (request timed out). Check ${base} logs — or open ${base}/admin/mongo-migrate-local?secret=YOUR_SECRET`
+          );
+        } else if (base) {
+          setErr(`Migrate failed: ${msg}. Manual: ${base}/admin/mongo-migrate-local?secret=YOUR_SECRET`);
+        } else {
+          setErr(msg || "Migrate failed");
+        }
       } catch {
-        setErr(e?.message || "Migrate failed — deploy API route or use VPS URL");
+        setErr(msg || "Migrate failed — deploy adminRoutes migrate-local");
       }
     } finally {
       setBusy(false);
@@ -472,7 +487,6 @@ export function Admin() {
             <h1 className="text-xl font-black tracking-[0.2em] bg-gradient-to-r from-cyan-300 via-fuchsia-400 to-violet-400 bg-clip-text text-transparent">
               MOVIENET // ADMIN
             </h1>
-            <p className="text-[10px] text-zinc-500 font-mono mt-0.5">cyber ops panel</p>
           </div>
           <button
             type="button"
@@ -522,12 +536,12 @@ export function Admin() {
               <label className="text-[10px] text-cyan-500/80 uppercase tracking-wider">
                 Pages
                 <input
-                  type="number"
-                  min={1}
-                  max={500}
+                  type="text"
+                  inputMode="numeric"
                   value={pages}
-                  onChange={(e) => setPages(Number(e.target.value) || 3)}
-                  className={neon.input + " mt-1 w-24"}
+                  onChange={(e) => setPages(e.target.value.replace(/[^\d]/g, ""))}
+                  placeholder="3"
+                  className={neon.input + " mt-1 w-24 font-mono"}
                 />
               </label>
               <button type="button" disabled={busy} onClick={() => void stopCrawl()} className={neon.btnDanger}>
@@ -870,8 +884,18 @@ export function Admin() {
 
       {/* Endpoint modal — same idea as Download quality picker */}
       {providerModal && (
-        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-fuchsia-500/30 bg-[#0a0a14] p-5 space-y-4 shadow-[0_0_40px_rgba(217,70,239,0.2)]">
+        <div
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-black/85 p-4 pb-24 overscroll-none"
+          style={{ touchAction: "none" }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setProviderModal(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md max-h-[min(80vh,560px)] overflow-y-auto overscroll-contain rounded-2xl border border-fuchsia-500/30 bg-[#0a0a14] p-5 space-y-4 shadow-[0_0_40px_rgba(217,70,239,0.2)]"
+            style={{ touchAction: "pan-y" }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between">
               <p className="font-bold text-cyan-100 tracking-wide">
                 Select endpoint — {providerModal === "movie" ? "Movies" : "Series"}
