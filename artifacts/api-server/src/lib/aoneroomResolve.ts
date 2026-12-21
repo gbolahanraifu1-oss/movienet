@@ -75,11 +75,20 @@ function pickSubject(items: any[], title: string): any | null {
   return best;
 }
 
-async function apiCall(path: string, opts: RequestInit & { timeout?: number } = {}): Promise<any> {
+async function apiCall(
+  path: string,
+  opts: {
+    method?: string;
+    body?: any;
+    headers?: Record<string, string>;
+    timeout?: number;
+  } = {}
+): Promise<any> {
   const url = path.startsWith("http") ? path : `${BASE}${path}`;
   const res: any = await fetch(url, {
-    ...opts,
-    headers: { ...headers(), ...(opts.headers as any) },
+    method: opts.method || "GET",
+    body: opts.body,
+    headers: { ...headers(), ...(opts.headers || {}) },
     signal: AbortSignal.timeout(opts.timeout || 25000),
   } as any);
   const json: any = await res.json().catch(() => ({}));
