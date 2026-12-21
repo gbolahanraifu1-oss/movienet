@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { useAuth, useUser, useClerk } from "@clerk/react";
+import { useAuth, useUser } from "@clerk/react";
 import { Link, useLocation } from "wouter";
 import {
   Bookmark,
@@ -35,34 +35,14 @@ type ReminderItem = {
 
 const THEME_KEY = "mn_theme";
 const RECENT_KEY = "mn_recent";
-const REMINDERS_KEY = "mn_reminders";
-const glass = "border border-white/10 shadow-2xl backdrop-blur-xl";
+const glass =
+  "border border-white/10 shadow-2xl backdrop-blur-xl";
 const glassPill = "rounded-2xl border border-white/10 bg-white/5";
 
 function readRecent(): ListItem[] {
   try {
     const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
     return Array.isArray(raw) ? raw.slice(0, 40) : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadLocalReminders(): ReminderItem[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(REMINDERS_KEY) || "[]");
-    if (!Array.isArray(raw)) return [];
-    return raw
-      .map((x: any, i: number) => ({
-        id: Number(x.id) || -(i + 1),
-        contentId: String(x.contentId || x.id || ""),
-        contentType: String(x.contentType || x.type || "movie"),
-        title: String(x.title || x.contentTitle || "Untitled"),
-        releaseDate: x.releaseDate || x.release_date || undefined,
-        released: !!(x.released || x.notified),
-        notified: !!x.notified,
-      }))
-      .filter((x) => x.contentId);
   } catch {
     return [];
   }
@@ -95,10 +75,13 @@ function BadgePill({ badge, label }: { badge?: string | null; label?: string | n
 }
 
 export function UserDock() {
-  const { isLoaded, isSignedIn, getToken, signOut } = useAuth() as any;
-  const { openUserProfile } = useClerk();
+  const [location] = useLocation();
+  // Never show bottom dock on admin panel
+  const path = String(location || (typeof window !== "undefined" ? window.location.pathname : "") || "");
+  if (/\/admin(\b|\/|$)/i.test(path)) return null;
+
+  const { isLoaded, isSignedIn, getToken, openUserProfile, signOut } = useAuth() as any;
   const { user } = useUser();
-  const [loc] = useLocation();
   const [tab, setTab] = useState<Tab>(null);
   const [watchlist, setWatchlist] = useState<ListItem[]>([]);
   const [recent, setRecent] = useState<ListItem[]>(() => readRecent());
@@ -150,34 +133,12 @@ export function UserDock() {
     try {
       const r = await authFetch("/api/reminders");
       const d = await r.json().catch(() => ({}));
-      const server: ReminderItem[] = Array.isArray(d?.items) ? d.items : [];
-      const local = loadLocalReminders();
-      // merge by contentId+type, prefer server rows
-      const map = new Map<string, ReminderItem>();
-      for (const x of local) map.set(`${x.contentType}:${x.contentId}`, x);
-      for (const x of server) map.set(`${x.contentType}:${x.contentId}`, x);
-      const merged = Array.from(map.values());
-      setReminders(merged);
-      setAlertBadge(
-        Number(d?.badgeCount || 0) ||
-          merged.filter((x) => x.released || x.notified).length
-      );
+      setReminders(Array.isArray(d?.items) ? d.items : []);
+      setAlertBadge(Number(d?.badgeCount || 0));
     } catch {
-      setReminders(loadLocalReminders());
+      /* */
     }
   }, [authFetch, isSignedIn]);
-
-  useEffect(() => {
-    const onUpd = () => {
-      if (isSignedIn) loadReminders();
-      else setReminders(loadLocalReminders());
-    };
-    window.addEventListener("mn:reminders-updated", onUpd);
-    if (!isSignedIn) setReminders(loadLocalReminders());
-    else loadReminders();
-    return () => window.removeEventListener("mn:reminders-updated", onUpd);
-  }, [isSignedIn, loadReminders]);
-
 
   const loadBadge = useCallback(async () => {
     if (!isSignedIn) return;
@@ -193,10 +154,7 @@ export function UserDock() {
   useEffect(() => {
     try {
       localStorage.setItem(THEME_KEY, theme);
-      const root = document.documentElement;
-      root.classList.remove("light", "dark");
-      root.classList.add(theme === "light" ? "light" : "dark");
-      root.style.colorScheme = theme;
+      document.documentElement.classList.toggle("light", theme === "light");
     } catch {}
   }, [theme]);
 
@@ -209,7 +167,7 @@ export function UserDock() {
 
   useEffect(() => {
     setRecent(readRecent());
-  }, [loc]);
+  }, [location]);
 
   useEffect(() => {
     if (tab === "watchlist") loadWatchlist();
