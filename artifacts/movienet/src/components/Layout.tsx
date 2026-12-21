@@ -65,7 +65,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <div className="container mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-8">
             <Link href="/" className="flex items-center gap-2 group">
-              <img src="/logo.svg" alt="MovieNet Logo" className="w-8 h-8 group-hover:scale-110 transition-transform duration-300" />
+              <img src="/logo.png" alt="MovieNet Logo" className="w-8 h-8 group-hover:scale-110 transition-transform duration-300" />
               <span className="font-display font-bold text-xl tracking-tight hidden sm:block">Movie<span className="text-primary">Net</span></span>
             </Link>
 
