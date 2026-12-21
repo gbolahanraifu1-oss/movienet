@@ -13,6 +13,7 @@ import {
   RefreshCw,
   MessageSquare,
   Database,
+  HardDrive,
 } from "lucide-react";
 
 type Ann = {
@@ -31,6 +32,8 @@ type UserRow = {
   lastName: string | null;
   imageUrl: string;
   banned?: boolean;
+  badge?: string | null;
+  label?: string | null;
 };
 
 type EpStatus = {
@@ -54,23 +57,19 @@ type EpStatus = {
   };
 };
 
-
-/** Active scrape/resolve providers — o2tvseries removed; old FZ create-link removed */
-/** Movies: 4 endpoints — VideoDownloader, Nkiri, NetNaija, new FZ (landing) */
 const MOVIE_PROVIDERS = [
   { id: "all", label: "All endpoints (chain)", live: true },
-  { id: "aoneroom", label: "VideoDownloader (aoneroom)", live: true },
+  { id: "aoneroom", label: "VideoDownloader", live: true },
   { id: "nkiri", label: "Nkiri", live: true },
   { id: "netnaija", label: "NetNaija", live: true },
-  { id: "fz", label: "FZ (new / landing)", live: true },
+  { id: "fz", label: "FZ (landing)", live: true },
 ] as const;
 
-/** Series: 3 endpoints — tvseries.in, new FZ, VideoDownloader */
 const SERIES_PROVIDERS = [
   { id: "all", label: "All endpoints (chain)", live: true },
   { id: "tvseries", label: "tvseries.in", live: true },
-  { id: "fz", label: "FZ (new / series)", live: true },
-  { id: "aoneroom", label: "VideoDownloader (aoneroom)", live: true },
+  { id: "fz", label: "FZ (series)", live: true },
+  { id: "aoneroom", label: "VideoDownloader", live: true },
 ] as const;
 
 type FailLogItem = {
@@ -99,11 +98,31 @@ export const BADGE_PRESETS = [
   { badge: "", label: "Clear" },
 ] as const;
 
+const neon = {
+  page: "min-h-screen bg-[#050510] text-white relative overflow-x-hidden",
+  glow: "pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(168,85,247,0.12),_transparent_55%),radial-gradient(ellipse_at_bottom_right,_rgba(34,211,238,0.08),_transparent_50%)]",
+  card: "rounded-2xl border border-cyan-500/20 bg-zinc-950/80 backdrop-blur-sm shadow-[0_0_24px_rgba(34,211,238,0.06)]",
+  cardHot: "rounded-2xl border border-fuchsia-500/30 bg-zinc-950/80 shadow-[0_0_28px_rgba(217,70,239,0.12)]",
+  input:
+    "w-full rounded-xl bg-black/60 border border-cyan-500/25 px-3 py-2 text-sm text-cyan-50 placeholder:text-zinc-600 focus:outline-none focus:border-fuchsia-400/60 focus:ring-1 focus:ring-fuchsia-500/40",
+  btn:
+    "rounded-xl bg-gradient-to-r from-fuchsia-600 to-violet-600 hover:from-fuchsia-500 hover:to-violet-500 disabled:opacity-40 px-4 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(217,70,239,0.35)]",
+  btnGhost:
+    "rounded-xl border border-cyan-500/30 bg-cyan-500/5 hover:bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-300",
+  btnDanger:
+    "rounded-xl border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 px-3 py-2 text-xs font-semibold text-red-300",
+  tabOn:
+    "flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold bg-fuchsia-600/20 text-fuchsia-200 border border-fuchsia-500/40 shadow-[0_0_12px_rgba(217,70,239,0.25)]",
+  tabOff:
+    "flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-zinc-400 border border-transparent hover:border-cyan-500/20 hover:text-cyan-200",
+};
+
 export function Admin() {
   const { isLoaded, isSignedIn, userId, getToken } = useAuth();
   const [tab, setTab] = useState<"crawler" | "mongodb" | "announcements" | "users" | "support">("crawler");
   const [me, setMe] = useState<{ userId: string | null; isAdmin: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [okMsg, setOkMsg] = useState<string | null>(null);
   const [anns, setAnns] = useState<Ann[]>([]);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [title, setTitle] = useState("");
@@ -120,16 +139,12 @@ export function Admin() {
   } | null>(null);
   const [pages, setPages] = useState(3);
   const [startPages, setStartPages] = useState({ movie: "", tv: "", anime: "" });
-  const [seriesCatalog, setSeriesCatalog] = useState<
-    "us" | "kr" | "cn" | "jp" | "all"
-  >("us");
+  const [seriesCatalog, setSeriesCatalog] = useState<"us" | "kr" | "cn" | "jp" | "all">("us");
   const [movieProvider, setMovieProvider] = useState<string>("aoneroom");
+  const [seriesProvider, setSeriesProvider] = useState<string>("tvseries");
   const [providerModal, setProviderModal] = useState<"movie" | "series" | null>(null);
-  const [seriesProvider, setSeriesProvider] = useState<string>("aoneroom");
   const [failLog, setFailLog] = useState<FailLogItem[]>([]);
-  const [movieCatalog, setMovieCatalog] = useState<
-    "hollywood" | "animation" | "nollywood" | "korean" | "all"
-  >("hollywood");
+  const [movieCatalog, setMovieCatalog] = useState<"hollywood" | "animation" | "nollywood" | "korean" | "all">("hollywood");
   const [busy, setBusy] = useState(false);
 
   const api = useCallback(
@@ -157,42 +172,17 @@ export function Admin() {
   );
 
   const loadMe = useCallback(async () => {
-    if (!isLoaded) return;
-    if (!isSignedIn) {
-      setMe({ userId: null, isAdmin: false });
-      return;
-    }
+    if (!isLoaded || !isSignedIn) return;
     try {
       const d = await api("/api/admin/me");
       setMe(d);
-    } catch {
+    } catch (e: any) {
       setMe({ userId: userId || null, isAdmin: false });
+      setErr(e?.message || "Auth check failed");
     }
   }, [api, isLoaded, isSignedIn, userId]);
 
-
-  const loadMongo = useCallback(async () => {
-    try {
-      const d = await api("/api/admin/mongo-status");
-      setMongoStatus(d);
-    } catch (e: any) {
-      setMongoStatus({ ok: false, error: e.message });
-    }
-    try {
-      const l = await api("/api/admin/mongo-logs?limit=80");
-      setMongoLogs(l?.logs || []);
-    } catch {
-      setMongoLogs([]);
-    }
-  }, [api]);
-
   const loadCrawl = useCallback(async () => {
-    try {
-      const m = await api("/api/admin/mongo-status");
-      setMongoStatus(m);
-    } catch {
-      setMongoStatus({ ok: false, configured: false, error: "unreachable" });
-    }
     try {
       try {
         const fj = await api("/api/admin/fail-jobs");
@@ -208,23 +198,19 @@ export function Admin() {
             }))
           );
         }
-      } catch { /* mongo optional */ }
+      } catch {
+        /* optional */
+      }
       const d = await api("/api/admin/crawler/status");
       setCrawl(d);
-      setStartPages((prev) => {
-        const next = { ...prev };
-        const eps = d?.endpoints || {};
-        for (const key of ["movie", "tv"] as const) {
-          if (next[key] !== "") continue;
-          const c = eps[key]?.crawler;
-          const page = c?.lastProgress?.page ?? c?.page;
-          if (page && Number(page) > 0) next[key] = String(page);
-        }
-        return next;
-      });
+      try {
+        const m = await api("/api/admin/mongo-status");
+        setMongoStatus(m);
+      } catch {
+        /* optional */
+      }
     } catch (e: any) {
-      const msg = String(e?.message || e);
-      if (!/504|timeout/i.test(msg)) setErr(msg);
+      setErr(e?.message || "Status failed");
     }
   }, [api]);
 
@@ -233,45 +219,38 @@ export function Admin() {
       const d = await api("/api/admin/announcements");
       setAnns(d?.announcements || d || []);
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e?.message || "Announcements failed");
     }
   }, [api]);
 
   const loadUsers = useCallback(async () => {
     try {
       const d = await api("/api/admin/users");
-      setUsers(d?.users || []);
+      setUsers(d?.users || d || []);
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e?.message || "Users failed");
     }
   }, [api]);
 
   useEffect(() => {
-    loadMe();
+    void loadMe();
   }, [loadMe]);
 
   useEffect(() => {
     if (!me?.isAdmin) return;
-    if (tab === "crawler") loadCrawl();
-    if (tab === "mongodb") loadMongo();
-    if (tab === "announcements") loadAnns();
-    if (tab === "users") loadUsers();
-  }, [me, tab, loadCrawl, loadMongo, loadAnns, loadUsers]);
+    if (tab === "crawler" || tab === "mongodb") void loadCrawl();
+    if (tab === "announcements") void loadAnns();
+    if (tab === "users") void loadUsers();
+  }, [me, tab, loadCrawl, loadAnns, loadUsers]);
 
   useEffect(() => {
     if (tab !== "crawler" || !me?.isAdmin) return;
-    const t = setInterval(loadCrawl, 4000);
-    return () => clearInterval(t);
+    const id = setInterval(() => void loadCrawl(), 8000);
+    return () => clearInterval(id);
   }, [tab, me, loadCrawl]);
 
-  useEffect(() => {
-    if (tab !== "mongodb" || !me?.isAdmin) return;
-    const t = setInterval(loadMongo, 5000);
-    return () => clearInterval(t);
-  }, [tab, me, loadMongo]);
-
   function parseStartPage(raw: string): number {
-    const n = parseInt(String(raw).trim(), 10);
+    const n = parseInt(String(raw || "").trim(), 10);
     if (!Number.isFinite(n) || n < 1) return 1;
     return n;
   }
@@ -279,156 +258,96 @@ export function Admin() {
   async function startCrawl(type: string) {
     setBusy(true);
     setErr(null);
-    const t0 = type === "series" ? "tv" : type;
+    setOkMsg(null);
     try {
-      if (t0 === "all") {
-        const fails: string[] = [];
-        for (const key of ["movie", "tv"] as const) {
-          try {
-            await api("/api/admin/crawler/start", {
-              method: "POST",
-              body: JSON.stringify({
-                type: key,
-                pages: Number(pages) || 0,
-                startPage: parseStartPage(startPages[key]),
-                catalog: key === "tv" ? seriesCatalog : key === "movie" ? movieCatalog : undefined,
-                originCountry:
-                  key === "tv"
-                    ? seriesCatalog === "us"
-                      ? "US"
-                      : seriesCatalog === "kr"
-                        ? "KR"
-                        : seriesCatalog === "cn"
-                          ? "CN"
-                          : seriesCatalog === "jp"
-                            ? "JP"
-                            : undefined
-                    : undefined,
-                source: key === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
-                provider: key === "movie" ? movieProvider : key === "tv" ? seriesProvider : undefined,
-              }),
-            });
-          } catch (e: any) {
-            const msg = String(e?.message || e);
-            if (/already running|already_running|409/i.test(msg)) {
-              await api("/api/admin/crawler/stop", {
-                method: "POST",
-                body: JSON.stringify({ type: key }),
-              }).catch(() => null);
-              await new Promise((r) => setTimeout(r, 800));
-              try {
-                await api("/api/admin/crawler/start", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    type: key,
-                    pages: Number(pages) || 0,
-                    startPage: parseStartPage(startPages[key]),
-                    catalog: key === "tv" ? seriesCatalog : key === "movie" ? movieCatalog : undefined,
-                    originCountry:
-                      key === "tv"
-                        ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
-                        : key === "movie"
-                          ? {
-                              hollywood: "US",
-                              animation: "",
-                              nollywood: "NG",
-                              korean: "KR",
-                              all: "",
-                            }[movieCatalog]
-                          : undefined,
-                    source: key === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
-                provider: key === "movie" ? movieProvider : key === "tv" ? seriesProvider : undefined,
-                  }),
-                });
-              } catch (e2: any) {
-                fails.push(`${key}: ${e2.message}`);
-              }
-            } else {
-              fails.push(`${key}: ${msg}`);
-            }
-          }
-        }
-        if (fails.length) setErr(fails.join(" · "));
-      } else {
-        const key = t0 as "movie" | "tv" | "anime";
-        try {
-          await api("/api/admin/crawler/start", {
-            method: "POST",
-            body: JSON.stringify({
-              type: t0,
-              pages: Number(pages) || 0,
-              startPage: parseStartPage(startPages[key] || ""),
-              catalog: t0 === "tv" ? seriesCatalog : t0 === "movie" ? movieCatalog : undefined,
-              originCountry:
-                t0 === "tv"
-                  ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
-                  : t0 === "movie"
-                    ? {
-                        hollywood: "US",
-                        animation: "",
-                        nollywood: "NG",
-                        korean: "KR",
-                        all: "",
-                      }[movieCatalog]
-                    : undefined,
-              source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
-              provider: t0 === "movie" ? movieProvider : t0 === "tv" ? seriesProvider : undefined,
-            }),
-          });
-        } catch (e: any) {
-          const msg = String(e?.message || e);
-          if (/already running|already_running|409/i.test(msg)) {
-            await api("/api/admin/crawler/stop", {
-              method: "POST",
-              body: JSON.stringify({ type: t0 }),
-            }).catch(() => null);
-            await new Promise((r) => setTimeout(r, 800));
-            await api("/api/admin/crawler/start", {
-              method: "POST",
-              body: JSON.stringify({
-                type: t0,
-              pages: Number(pages) || 0,
-              startPage: parseStartPage(startPages[key] || ""),
-              catalog: t0 === "tv" ? seriesCatalog : t0 === "movie" ? movieCatalog : undefined,
-              originCountry:
-                t0 === "tv"
-                  ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
-                  : t0 === "movie"
-                    ? {
-                        hollywood: "US",
-                        animation: "",
-                        nollywood: "NG",
-                        korean: "KR",
-                        all: "",
-                      }[movieCatalog]
-                    : undefined,
-              source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
-              provider: t0 === "movie" ? movieProvider : t0 === "tv" ? seriesProvider : undefined,
-              }),
-            });
-          } else {
-            throw e;
-          }
-        }
-      }
+      const t0 = type === "series" ? "tv" : type;
+      const key = t0 as "movie" | "tv" | "anime";
+      await api("/api/admin/crawler/start", {
+        method: "POST",
+        body: JSON.stringify({
+          type: t0,
+          pages,
+          startPage: parseStartPage(startPages[key] || ""),
+          catalog: t0 === "tv" ? seriesCatalog : t0 === "movie" ? movieCatalog : undefined,
+          originCountry:
+            t0 === "tv"
+              ? { us: "US", kr: "KR", cn: "CN", jp: "JP", all: "" }[seriesCatalog]
+              : t0 === "movie"
+                ? { hollywood: "", animation: "", nollywood: "NG", korean: "KR", all: "" }[movieCatalog]
+                : undefined,
+          provider: t0 === "movie" ? movieProvider : t0 === "tv" ? seriesProvider : undefined,
+          source: t0 === "tv" && seriesCatalog === "kr" ? "nkiri" : undefined,
+        }),
+      });
+      setOkMsg(`Crawl started · ${t0} · provider ${t0 === "movie" ? movieProvider : seriesProvider}`);
       await loadCrawl();
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e?.message || "Start failed");
     } finally {
       setBusy(false);
     }
   }
 
-  async function stopCrawl() {
+  async function stopCrawl(type?: string) {
     setBusy(true);
+    setErr(null);
     try {
       await api("/api/admin/crawler/stop", {
         method: "POST",
-        body: JSON.stringify({ type: "all" }),
+        body: JSON.stringify(type ? { type: type === "series" ? "tv" : type } : {}),
       });
+      setOkMsg("Stop sent");
       await loadCrawl();
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e?.message || "Stop failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function migrateLocal(kind: "movie" | "series") {
+    setBusy(true);
+    setErr(null);
+    setOkMsg(null);
+    try {
+      // Prefer API-proxied if exists; else hit status-routed VPS via admin helper
+      const d = await api("/api/admin/crawler/migrate-local", {
+        method: "POST",
+        body: JSON.stringify({ type: kind === "series" ? "tv" : kind }),
+      });
+      setOkMsg(
+        d?.message ||
+          d?.ok
+          ? `Migrate ${kind}: ${d.count ?? d?.data?.count ?? "ok"}`
+          : JSON.stringify(d)
+      );
+    } catch (e: any) {
+      // Fallback: open VPS path via status base if API route missing
+      try {
+        const st = await api("/api/admin/crawler/status");
+        const ep = st?.endpoints?.[kind === "series" ? "tv" : "movie"];
+        const base = ep?.routedTo;
+        if (!base) throw e;
+        setOkMsg(
+          `Open on VPS: ${base}/admin/mongo-migrate-local?secret=YOUR_SECRET (API migrate route missing: ${e?.message})`
+        );
+      } catch {
+        setErr(e?.message || "Migrate failed — deploy API route or use VPS URL");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function purgeOldFzMongo() {
+    setBusy(true);
+    setErr(null);
+    try {
+      // secret is on server env — admin route with clerk preferred; try public if configured
+      const d = await api("/api/admin/mongo-purge-old-fz", { method: "POST" });
+      setOkMsg(`Mongo old FZ purged · movies ${d?.movies ?? "?"} · series ${d?.series ?? "?"}`);
+    } catch (e: any) {
+      setErr(e?.message || "Purge failed");
     } finally {
       setBusy(false);
     }
@@ -436,17 +355,17 @@ export function Admin() {
 
   async function createAnn() {
     setBusy(true);
-    setErr(null);
     try {
       await api("/api/admin/announcements", {
         method: "POST",
-        body: JSON.stringify({ title, body, level, placement }),
+        body: JSON.stringify({ title, body, level, placement, active: true }),
       });
       setTitle("");
       setBody("");
       await loadAnns();
+      setOkMsg("Announcement published");
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e?.message);
     } finally {
       setBusy(false);
     }
@@ -487,18 +406,15 @@ export function Admin() {
 
   async function setBadge(id: string, badge: string, label: string) {
     try {
-      setErr(null as any);
-      // optimistic
-      setUsers((prev: any[]) =>
+      setUsers((prev) =>
         (prev || []).map((u) =>
           u.id === id ? { ...u, badge: badge || null, label: badge ? label : null } : u
         )
       );
-      const res = await api(`/api/admin/users/${id}/badge`, {
+      await api(`/api/admin/users/${id}/badge`, {
         method: "POST",
         body: JSON.stringify({ badge, label }),
       });
-      if (res?.error) throw new Error(res.error);
       await loadUsers();
     } catch (e: any) {
       setErr(e.message || "Badge failed");
@@ -508,8 +424,9 @@ export function Admin() {
 
   if (!isLoaded) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-white flex items-center justify-center p-6">
-        <p className="text-zinc-400 text-sm">Loading session…</p>
+      <div className={neon.page + " flex items-center justify-center p-6"}>
+        <div className={neon.glow} />
+        <p className="text-cyan-400/80 text-sm animate-pulse font-mono">loading session…</p>
       </div>
     );
   }
@@ -517,12 +434,10 @@ export function Admin() {
   if (!isSignedIn) {
     const next = encodeURIComponent("/admin");
     return (
-      <div className="min-h-screen bg-zinc-950 text-white flex flex-col items-center justify-center p-6 gap-3 text-center">
-        <p className="text-zinc-300 font-semibold">Sign in required</p>
-        <a
-          href={`/sign-in?redirect_url=${next}`}
-          className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold"
-        >
+      <div className={neon.page + " flex flex-col items-center justify-center p-6 gap-4"}>
+        <div className={neon.glow} />
+        <p className="text-fuchsia-300 font-bold tracking-widest text-sm">ADMIN ACCESS</p>
+        <a href={`/sign-in?redirect_url=${next}`} className={neon.btn}>
           Sign in
         </a>
       </div>
@@ -531,234 +446,259 @@ export function Admin() {
 
   if (me && !me.isAdmin) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-white flex flex-col items-center justify-center p-6 gap-2 text-center">
-        <p className="text-zinc-300 font-semibold">Admin only</p>
-        <p className="text-zinc-500 text-xs font-mono max-w-sm break-all">
-          Your Clerk user id: {userId || me.userId || "—"}
-        </p>
-        <p className="text-zinc-600 text-xs max-w-sm">
-          Add this id to server env ADMIN_USER_IDS, then redeploy api-server.
-        </p>
+      <div className={neon.page + " flex flex-col items-center justify-center p-6 gap-2 text-center"}>
+        <div className={neon.glow} />
+        <p className="text-red-400 font-bold">Admin only</p>
+        <p className="text-zinc-500 text-xs font-mono break-all max-w-sm">{userId || me.userId}</p>
       </div>
     );
   }
 
-  if (!me) {
-    return (
-      <div className="min-h-screen bg-zinc-950 text-white flex items-center justify-center p-6">
-        <p className="text-zinc-400 text-sm">Checking admin access…</p>
-      </div>
-    );
-  }
+  const tabs = [
+    ["crawler", "Crawler", Bot],
+    ["mongodb", "Mongo", Database],
+    ["announcements", "Announce", Megaphone],
+    ["users", "Users", Users],
+    ["support", "Support", MessageSquare],
+  ] as const;
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white pb-24">
-      <div className="max-w-6xl mx-auto px-4 pt-8 space-y-6">
-        <h1 className="text-2xl font-bold">Admin</h1>
-
-        {err && (
-          <div className="rounded-xl border border-red-500/40 bg-red-500/10 text-red-200 text-sm p-3">
-            {err}
+    <div className={neon.page}>
+      <div className={neon.glow} />
+      <div className="relative z-10 max-w-5xl mx-auto px-4 py-6 space-y-5">
+        {/* Header */}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/20 pb-4">
+          <div>
+            <h1 className="text-xl font-black tracking-[0.2em] bg-gradient-to-r from-cyan-300 via-fuchsia-400 to-violet-400 bg-clip-text text-transparent">
+              MOVIENET // ADMIN
+            </h1>
+            <p className="text-[10px] text-zinc-500 font-mono mt-0.5">cyber ops panel</p>
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => void loadCrawl()}
+            className={neon.btnGhost + " inline-flex items-center gap-1.5"}
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+          </button>
+        </header>
 
-        <div className="flex flex-wrap gap-2">
-          {(
-            [
-              ["crawler", "Crawler", Bot],
-              ["mongodb", "MongoDB", Database],
-              ["announcements", "Announcements", Megaphone],
-              ["users", "Users", Users],
-              ["support", "Support", MessageSquare],
-            ] as const
-          ).map(([id, label, Icon]) => (
+        {/* Tabs */}
+        <nav className="flex flex-wrap gap-2">
+          {tabs.map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium ${
-                tab === id
-                  ? "bg-violet-600 text-white"
-                  : "bg-zinc-900 text-zinc-300 border border-white/10"
-              }`}
+              className={tab === id ? neon.tabOn : neon.tabOff}
             >
-              <Icon className="w-4 h-4" /> {label}
+              <Icon className="w-3.5 h-3.5" />
+              {label}
             </button>
           ))}
-        </div>
+        </nav>
 
+        {err ? (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300 font-mono">
+            {err}
+            <button type="button" className="ml-2 underline" onClick={() => setErr(null)}>
+              dismiss
+            </button>
+          </div>
+        ) : null}
+        {okMsg ? (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300 font-mono">
+            {okMsg}
+            <button type="button" className="ml-2 underline" onClick={() => setOkMsg(null)}>
+              dismiss
+            </button>
+          </div>
+        ) : null}
+
+        {/* ── CRAWLER ── */}
         {tab === "crawler" && (
-          <div className="space-y-5">
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 flex flex-wrap items-center gap-3">
-              <div className="mr-auto">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-semibold">Crawlers</p>
-                  <span
-                    className={
-                      "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border " +
-                      (mongoStatus?.ok
-                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                        : mongoStatus?.configured
-                          ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                          : "bg-zinc-700/50 text-zinc-400 border-zinc-600")
-                    }
-                    title={
-                      mongoStatus?.ok
-                        ? `Mongo OK · ${mongoStatus.db || "movienet_cache"} · movies ${mongoStatus.counts?.movie ?? "?"} · series ${mongoStatus.counts?.series ?? "?"} · anime ${mongoStatus.counts?.anime ?? "?"}`
-                        : mongoStatus?.error || "Mongo offline"
-                    }
-                  >
-                    <span
-                      className={
-                        "w-1.5 h-1.5 rounded-full " +
-                        (mongoStatus?.ok ? "bg-emerald-400 animate-pulse" : "bg-zinc-500")
-                      }
+          <div className="space-y-4">
+            <div className={neon.card + " p-4 flex flex-wrap items-center gap-3"}>
+              <label className="text-[10px] text-cyan-500/80 uppercase tracking-wider">
+                Pages
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={pages}
+                  onChange={(e) => setPages(Number(e.target.value) || 3)}
+                  className={neon.input + " mt-1 w-24"}
+                />
+              </label>
+              <button type="button" disabled={busy} onClick={() => void stopCrawl()} className={neon.btnDanger}>
+                <span className="inline-flex items-center gap-1">
+                  <Square className="w-3 h-3" /> Stop all
+                </span>
+              </button>
+              <p className="text-[10px] text-zinc-500 flex-1">
+                Use <span className="text-fuchsia-400">Next</span> on a card → pick endpoint → Start crawl
+              </p>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-4">
+              {(
+                [
+                  ["movie", "Movies"],
+                  ["tv", "Series"],
+                ] as const
+              ).map(([key, label]) => {
+                const ep = crawl?.endpoints?.[key];
+                const ec = ep?.crawler;
+                const run = !!(ep?.running || ec?.running || ec?.isCrawling);
+                const hasUrl = !!ep?.routedTo;
+                const badge = run
+                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/50 shadow-[0_0_12px_rgba(52,211,153,0.35)]"
+                  : !hasUrl
+                    ? "bg-red-500/20 text-red-300 border-red-500/40"
+                    : "bg-amber-500/15 text-amber-200 border-amber-500/40";
+                const badgeLabel = run ? "RUNNING" : !hasUrl ? "NO URL" : "READY";
+
+                return (
+                  <div key={key} className={(run ? neon.cardHot : neon.card) + " p-4 flex flex-col gap-3"}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-cyan-100 tracking-wide">{label}</h3>
+                        <p className="text-[10px] text-zinc-500 font-mono truncate max-w-[200px]">
+                          {ep?.routedTo || "not configured"}
+                        </p>
+                      </div>
+                      <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${badge}`}>
+                        {badgeLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5 text-center">
+                      {[
+                        ["Page", ec?.page != null ? `${ec.page}/${ec.maxPages ?? "?"}` : "—"],
+                        ["Entries", String(ep?.entries ?? 0)],
+                        ["Saved", String(ec?.saved ?? 0)],
+                        ["Fail", String(ec?.failed ?? 0)],
+                      ].map(([k, v]) => (
+                        <div key={k} className="rounded-lg bg-black/40 border border-white/5 px-1 py-1.5">
+                          <p className="text-[8px] text-zinc-500 uppercase">{k}</p>
+                          <p className="text-xs font-mono font-semibold text-cyan-100">{v}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {ec?.lastTitle ? (
+                      <p className="text-[11px] text-zinc-400 truncate">Last: {ec.lastTitle}</p>
+                    ) : null}
+
+                    {key === "movie" ? (
+                      <select
+                        value={movieCatalog}
+                        onChange={(e) => setMovieCatalog(e.target.value as any)}
+                        className={neon.input}
+                      >
+                        <option value="hollywood">Hollywood / Western</option>
+                        <option value="animation">Animation</option>
+                        <option value="nollywood">Nollywood</option>
+                        <option value="korean">Korean</option>
+                        <option value="all">Mixed</option>
+                      </select>
+                    ) : (
+                      <select
+                        value={seriesCatalog}
+                        onChange={(e) => setSeriesCatalog(e.target.value as any)}
+                        className={neon.input}
+                      >
+                        <option value="us">American / Western</option>
+                        <option value="kr">K-Drama</option>
+                        <option value="cn">C-Drama</option>
+                        <option value="jp">J-Drama</option>
+                        <option value="all">Mixed</option>
+                      </select>
+                    )}
+
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={startPages[key]}
+                      onChange={(e) => {
+                        const v = e.target.value.replace(/[^\d]/g, "");
+                        setStartPages((s) => ({ ...s, [key]: v }));
+                      }}
+                      placeholder="Start page (e.g. 200)"
+                      className={neon.input + " font-mono"}
                     />
-                    {mongoStatus == null
-                      ? "Mongo …"
-                      : mongoStatus.ok
-                        ? "Mongo ON"
-                        : mongoStatus.configured
-                          ? "Mongo ERR"
-                          : "Mongo OFF"}
-                  </span>
-                </div>
-                <p className="text-xs text-zinc-500">
-                  Own start page per box. Blank = page 1. Type any number (200, 300…).
-                </p>
-              </div>
-              <label className="text-xs text-zinc-400">Max pages</label>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={pages === 0 ? "" : String(pages)}
-                onChange={(e) => {
-                  const v = e.target.value.replace(/[^\d]/g, "");
-                  setPages(v === "" ? 0 : Number(v));
-                }}
-                placeholder="0 = deep"
-                className="w-24 rounded-lg bg-zinc-950 border border-white/10 px-2 py-1.5 text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => loadCrawl()}
-                className="p-2 rounded-lg border border-white/10 text-zinc-400"
-              >
-                <RefreshCw className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => startCrawl("all")}
-                className="rounded-xl bg-emerald-600 disabled:opacity-40 px-4 py-2 text-sm font-semibold flex items-center gap-2"
-              >
-                Start both (after Next picks)
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={stopCrawl}
-                className="rounded-xl border border-red-500/40 text-red-300 disabled:opacity-40 px-4 py-2 text-sm flex items-center gap-2"
-              >
-                <Square className="w-4 h-4" /> Stop all
-              </button>
-            </div>
-              <div className="flex flex-wrap gap-2 mt-3">
-                <button
-                  type="button"
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30"
-                  onClick={async () => {
-                    try {
-                      const d = await api("/api/admin/crawler/expire-links", { method: "POST", body: JSON.stringify({ type: "series" }) });
-                      alert(`Expire links: ${JSON.stringify(d)}`);
-                      loadCrawl();
-                    } catch (e: any) {
-                      alert(e?.message || "expire failed");
-                    }
-                  }}
-                >
-                  Clear expired directs (series)
-                </button>
-                <button
-                  type="button"
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
-                  onClick={async () => {
-                    try {
-                      const d = await api("/api/admin/crawler/refresh-expired", {
-                        method: "POST",
-                        body: JSON.stringify({ type: "series", limit: 100 }),
-                      });
-                      alert(`Refresh expired started: ${JSON.stringify(d)}`);
-                      loadCrawl();
-                    } catch (e: any) {
-                      alert(e?.message || "refresh failed");
-                    }
-                  }}
-                >
-                  Refresh expired links (series)
-                </button>
-              </div>
 
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          setProviderModal(key === "tv" ? "series" : "movie")
+                        }
+                        className={neon.btn + " flex-1 inline-flex items-center justify-center gap-2"}
+                      >
+                        Next
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !run}
+                        onClick={() => void stopCrawl(key)}
+                        className={neon.btnDanger}
+                      >
+                        Stop
+                      </button>
+                    </div>
 
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4">
-              <p className="text-sm font-semibold mb-3">Combined cache</p>
-              <div className="flex flex-wrap gap-3">
-                <div className="rounded-xl bg-zinc-950 border border-white/5 px-4 py-2 min-w-[100px]">
-                  <p className="text-[10px] uppercase text-zinc-500">Total</p>
-                  <p className="font-mono font-bold text-lg">
-                    {crawl?.totalEntries ?? crawl?.entries ?? "—"}
-                  </p>
-                </div>
-                {Object.entries(crawl?.cacheByType || {}).map(([k, v]) => (
-                  <div
-                    key={k}
-                    className="rounded-xl bg-zinc-950 border border-white/5 px-4 py-2 min-w-[90px]"
-                  >
-                    <p className="text-[10px] uppercase text-zinc-500">{k}</p>
-                    <p className="font-mono font-bold text-lg">{String(v)}</p>
+                    <button
+                      type="button"
+                      disabled={busy || !hasUrl}
+                      onClick={() => void migrateLocal(key === "tv" ? "series" : "movie")}
+                      className={neon.btnGhost + " w-full inline-flex items-center justify-center gap-2"}
+                    >
+                      <HardDrive className="w-3.5 h-3.5" />
+                      Migrate local cache → Mongo
+                    </button>
+
+                    {ec?.logs && ec.logs.length > 0 ? (
+                      <pre className="text-[10px] text-emerald-400/80 max-h-28 overflow-auto font-mono whitespace-pre-wrap bg-black/50 rounded-xl p-2 border border-emerald-500/10">
+                        {ec.logs.slice(-10).join("\n")}
+                      </pre>
+                    ) : null}
                   </div>
-                ))}
-              </div>
+                );
+              })}
             </div>
 
-            
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-3 mb-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-zinc-200">Fail log — move to another endpoint</p>
-                <button
-                  type="button"
-                  className="text-xs text-zinc-500 hover:text-white"
-                  onClick={async () => {
-                    setFailLog([]);
-                  }}
-                >
-                  Clear
+            {/* Fail log */}
+            <div className={neon.card + " p-4 space-y-3"}>
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-bold text-fuchsia-200">Fail log</p>
+                <button type="button" className="text-[10px] text-zinc-500" onClick={() => setFailLog([])}>
+                  Clear view
                 </button>
               </div>
               {failLog.length === 0 ? (
-                <p className="text-xs text-zinc-500">No open jobs. Failures land in Mongo; → provider queues that job for the matching VPS to pull.</p>
+                <p className="text-xs text-zinc-500">No open jobs in Mongo.</p>
               ) : (
-                <ul className="space-y-2 max-h-64 overflow-y-auto">
-                  {failLog.slice(0, 50).map((item) => (
-                    <li
-                      key={item.id}
-                      className="rounded-xl border border-white/5 bg-black/40 p-3 text-xs space-y-2"
-                    >
+                <ul className="space-y-2 max-h-56 overflow-y-auto">
+                  {failLog.slice(0, 40).map((item) => (
+                    <li key={item.id} className="rounded-xl border border-white/5 bg-black/40 p-3 text-xs space-y-2">
                       <div className="flex justify-between gap-2">
                         <span className="font-medium text-zinc-200 truncate">{item.title}</span>
                         <span className="text-zinc-500 shrink-0">{item.kind}</span>
                       </div>
-                      <p className="text-red-400/90 font-mono truncate">{item.provider}: {item.error}</p>
+                      <p className="text-red-400/90 font-mono truncate">
+                        {item.provider}: {item.error}
+                      </p>
                       <div className="flex flex-wrap gap-1">
                         {(item.kind === "movie" ? MOVIE_PROVIDERS : SERIES_PROVIDERS).map((pr) => (
                           <button
                             key={pr.id}
                             type="button"
                             disabled={busy || pr.id === item.provider}
-                            className="rounded-lg border border-white/10 px-2 py-1 text-[10px] hover:bg-white/5 disabled:opacity-30"
+                            className="rounded-lg border border-cyan-500/20 px-2 py-1 text-[10px] text-cyan-300 hover:bg-cyan-500/10 disabled:opacity-30"
                             onClick={async () => {
                               setBusy(true);
-                              setErr(null as any);
                               try {
                                 await api(`/api/admin/fail-jobs/${item.id}/requeue`, {
                                   method: "POST",
@@ -767,12 +707,7 @@ export function Admin() {
                                 setFailLog((prev) =>
                                   prev.map((x) =>
                                     x.id === item.id
-                                      ? {
-                                          ...x,
-                                          provider: pr.id,
-                                          error: "queued for VPS",
-                                          at: new Date().toISOString(),
-                                        }
+                                      ? { ...x, provider: pr.id, error: "queued", at: new Date().toISOString() }
                                       : x
                                   )
                                 );
@@ -792,258 +727,91 @@ export function Admin() {
                 </ul>
               )}
             </div>
-<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {(
-                [
-                  ["movie", "Movies"],
-                  ["tv", "Series"],
-                  ["anime", "Anime"],
-                ] as const
-              ).map(([key, label]) => {
-                const ep = crawl?.endpoints?.[key];
-                const ec = ep?.crawler;
-                const run = !!(ep?.running || ec?.running || ec?.isCrawling);
-                const hasUrl = !!ep?.routedTo;
-                const down = !!(ep?.error && hasUrl);
-                const badgeCls = run
-                  ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-                  : !hasUrl
-                    ? "bg-red-500/20 text-red-400 border-red-500/40"
-                    : down
-                      ? "bg-orange-500/20 text-orange-300 border-orange-500/40"
-                      : "bg-amber-500/20 text-amber-300 border-amber-500/40";
-                const badgeLabel = run
-                  ? "RUNNING"
-                  : !hasUrl
-                    ? "NO URL"
-                    : down
-                      ? "DOWN"
-                      : "READY";
-                const cardBorder = run
-                  ? "border-emerald-500/40"
-                  : !hasUrl
-                    ? "border-red-500/30"
-                    : "border-amber-500/25";
+          </div>
+        )}
 
-                return (
-                  <div
-                    key={key}
-                    className={`rounded-2xl border ${cardBorder} bg-zinc-900/60 p-4 flex flex-col gap-3`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="font-semibold">{label}</p>
-                        <p
-                          className="text-[10px] font-mono text-zinc-500 truncate"
-                          title={ep?.routedTo || ep?.error || ""}
-                        >
-                          {ep?.routedTo || ep?.error || "—"}
-                        </p>
-                      </div>
-                      <span
-                        className={`shrink-0 text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full border ${badgeCls}`}
-                      >
-                        {badgeLabel}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-center text-xs">
-                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
-                        <p className="text-zinc-500 text-[9px]">Page</p>
-                        <p className="font-mono font-semibold">
-                          {ec?.page != null
-                            ? `${ec.page}/${ec.maxPages ?? "?"}`
-                            : "—"}
-                        </p>
-                      </div>
-                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
-                        <p className="text-zinc-500 text-[9px]">Entries</p>
-                        <p className="font-mono font-semibold">{ep?.entries ?? 0}</p>
-                      </div>
-                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
-                        <p className="text-zinc-500 text-[9px]">Saved</p>
-                        <p className="font-mono">{ec?.saved ?? 0}</p>
-                      </div>
-                      <div className="rounded-lg bg-black/30 px-2 py-1.5">
-                        <p className="text-zinc-500 text-[9px]">Fail</p>
-                        <p className="font-mono">{ec?.failed ?? 0}</p>
-                      </div>
-                    </div>
-
-                    {ec?.lastTitle ? (
-                      <p className="text-[11px] text-zinc-400 truncate">
-                        Last: {ec.lastTitle}
-                      </p>
-                    ) : null}
-
-
-
-                    {key === "movie" ? (
-                      <div className="space-y-1">
-                        <label className="text-[10px] text-zinc-500 uppercase">
-                          Movie catalog
-                        </label>
-                        <select
-                          value={movieCatalog}
-                          onChange={(e) =>
-                            setMovieCatalog(
-                              e.target.value as
-                                | "hollywood"
-                                | "animation"
-                                | "nollywood"
-                                | "korean"
-                                | "all"
-                            )
-                          }
-                          className="w-full rounded-lg bg-zinc-950 border border-violet-500/40 px-3 py-2 text-sm text-white"
-                        >
-                          <option value="hollywood">Hollywood / Western</option>
-                          <option value="animation">Animation</option>
-                          <option value="nollywood">Nollywood (NG)</option>
-                          <option value="korean">Korean movies</option>
-                          <option value="all">Mixed popular</option>
-                        </select>
-                      </div>
-                    ) : null}
-
-                    {key === "tv" ? (
-                      <div className="space-y-1">
-                        <label className="text-[10px] text-zinc-500 uppercase">
-                          Series catalog
-                        </label>
-                        <select
-                          value={seriesCatalog}
-                          onChange={(e) =>
-                            setSeriesCatalog(
-                              e.target.value as "us" | "kr" | "cn" | "jp" | "all"
-                            )
-                          }
-                          className="w-full rounded-lg bg-zinc-950 border border-violet-500/40 px-3 py-2 text-sm text-white"
-                        >
-                          <option value="us">American / Western</option>
-                          <option value="kr">K-Drama (NKIRI + TMDB KR)</option>
-                          <option value="cn">C-Drama (TMDB CN)</option>
-                          <option value="jp">J-Drama / Japanese TV</option>
-                          <option value="all">Mixed (no country filter)</option>
-                        </select>
-                        <p className="text-[10px] text-zinc-500">
-                          K-Drama uses strict NKIRI match. Pick catalog before Start Series.
-                        </p>
-                      </div>
-                    ) : null}
-
-                    <div className="mt-auto space-y-2 pt-1">
-                      <label className="text-[10px] text-zinc-500 uppercase">
-                        Start from page
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={startPages[key]}
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/[^\d]/g, "");
-                          setStartPages((s) => ({ ...s, [key]: v }));
-                        }}
-                        placeholder="e.g. 200"
-                        className="w-full rounded-lg bg-zinc-950 border border-violet-500/40 px-3 py-2 text-sm text-violet-100 font-mono"
-                      />
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => startCrawl(key)}
-                        className="w-full flex items-center justify-center gap-2 rounded-xl bg-violet-600 disabled:opacity-40 hover:bg-violet-500 py-2.5 text-sm font-semibold"
-                      >
-                        Next — {label}
-                      </button>
-                    </div>
-
-                    {ec?.logs && ec.logs.length > 0 ? (
-                      <pre className="text-[10px] text-emerald-400/80 max-h-28 overflow-auto font-mono whitespace-pre-wrap bg-black/50 rounded-lg p-2">
-                        {ec.logs.slice(-8).join("\n")}
-                      </pre>
-                    ) : null}
+        {/* ── MONGO ── */}
+        {tab === "mongodb" && (
+          <div className="space-y-4">
+            <div className={neon.card + " p-5 space-y-4"}>
+              <div className="flex items-center justify-between">
+                <h2 className="font-bold text-cyan-100">MongoDB</h2>
+                <span
+                  className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                    mongoStatus?.ok
+                      ? "border-emerald-400/50 text-emerald-300 bg-emerald-500/15"
+                      : "border-red-500/40 text-red-300 bg-red-500/10"
+                  }`}
+                >
+                  {mongoStatus?.ok ? "CONNECTED" : "OFF / UNKNOWN"}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-500 font-mono">{mongoStatus?.db || "—"}</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {Object.entries(mongoStatus?.counts || {}).map(([k, v]) => (
+                  <div key={k} className="rounded-xl bg-black/40 border border-cyan-500/15 p-3 text-center">
+                    <p className="text-[9px] text-zinc-500 uppercase">{k}</p>
+                    <p className="text-lg font-mono font-bold text-cyan-200">{v as number}</p>
                   </div>
-                );
-              })}
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy} onClick={() => void migrateLocal("movie")} className={neon.btnGhost}>
+                  Migrate movies VPS → Mongo
+                </button>
+                <button type="button" disabled={busy} onClick={() => void migrateLocal("series")} className={neon.btnGhost}>
+                  Migrate series VPS → Mongo
+                </button>
+                <button type="button" disabled={busy} onClick={() => void purgeOldFzMongo()} className={neon.btnDanger}>
+                  Purge old fzmovies.host
+                </button>
+              </div>
             </div>
           </div>
         )}
 
+        {/* ── ANNOUNCEMENTS ── */}
         {tab === "announcements" && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-white/10 bg-zinc-900/50 p-4 space-y-3">
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Title"
-                className="w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm"
-              />
-              <textarea
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder="Message"
-                rows={3}
-                className="w-full rounded-lg bg-zinc-950 border border-white/10 px-3 py-2 text-sm"
-              />
+            <div className={neon.card + " p-4 space-y-3"}>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" className={neon.input} />
+              <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Message" rows={3} className={neon.input} />
               <div className="flex flex-wrap gap-2">
-                <select
-                  value={level}
-                  onChange={(e) => setLevel(e.target.value)}
-                  className="rounded-lg bg-zinc-950 border border-white/10 px-2 py-2 text-sm"
-                >
+                <select value={level} onChange={(e) => setLevel(e.target.value)} className={neon.input + " w-auto"}>
                   <option value="info">info</option>
                   <option value="warn">warn</option>
                   <option value="success">success</option>
                 </select>
                 <select
                   value={placement}
-                  onChange={(e) =>
-                    setPlacement(e.target.value as "center" | "top")
-                  }
-                  className="rounded-lg bg-zinc-950 border border-white/10 px-2 py-2 text-sm"
+                  onChange={(e) => setPlacement(e.target.value as "center" | "top")}
+                  className={neon.input + " w-auto"}
                 >
                   <option value="center">center</option>
                   <option value="top">top</option>
                 </select>
-                <button
-                  type="button"
-                  disabled={busy || !title.trim()}
-                  onClick={createAnn}
-                  className="rounded-xl bg-violet-600 disabled:opacity-40 px-4 py-2 text-sm font-semibold"
-                >
+                <button type="button" disabled={busy || !title.trim()} onClick={() => void createAnn()} className={neon.btn}>
                   Publish
                 </button>
               </div>
             </div>
             <div className="space-y-2">
               {anns.map((a) => (
-                <div
-                  key={a.id}
-                  className="rounded-xl border border-white/10 bg-zinc-900/40 p-4"
-                >
-                  <div className="flex justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-sm">{a.title}</p>
-                      <p className="text-xs text-zinc-400 mt-1 whitespace-pre-wrap">
-                        {a.body}
-                      </p>
-                    </div>
-                    <div className="flex flex-col gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleAnn(a.id, !a.active)}
-                        className="text-xs text-zinc-400"
-                      >
-                        {a.active ? "Disable" : "Enable"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteAnn(a.id)}
-                        className="text-xs text-red-400 flex items-center gap-1"
-                      >
-                        <Trash2 className="w-3 h-3" /> Delete
-                      </button>
-                    </div>
+                <div key={a.id} className={neon.card + " p-4 flex flex-wrap items-start justify-between gap-2"}>
+                  <div>
+                    <p className="font-semibold text-sm text-cyan-100">{a.title}</p>
+                    <p className="text-xs text-zinc-400 mt-1">{a.body}</p>
+                    <p className="text-[10px] text-zinc-600 mt-1">
+                      {a.level} · {a.placement || "center"} · {a.active ? "on" : "off"}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" className={neon.btnGhost} onClick={() => void toggleAnn(a.id, !a.active)}>
+                      {a.active ? "Disable" : "Enable"}
+                    </button>
+                    <button type="button" className={neon.btnDanger} onClick={() => void deleteAnn(a.id)}>
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               ))}
@@ -1051,124 +819,87 @@ export function Admin() {
           </div>
         )}
 
+        {/* ── USERS ── */}
         {tab === "users" && (
-          <div className="space-y-3">
-            <p className="text-zinc-500 text-sm">{users.length} users loaded</p>
+          <div className="space-y-2">
             {users.map((u) => (
-              <div
-                key={u.id}
-                className="rounded-xl border border-white/10 bg-zinc-900/40 p-4"
-              >
-                <div className="flex items-center gap-3">
-                  <img
-                    src={u.imageUrl}
-                    alt=""
-                    className="w-10 h-10 rounded-full bg-zinc-800"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold truncate flex items-center gap-2">
-                      <span className="truncate">
-                        {[u.firstName, u.lastName].filter(Boolean).join(" ") ||
-                          "User"}
+              <div key={u.id} className={neon.card + " p-3 flex flex-wrap items-center gap-3"}>
+                <img src={u.imageUrl} alt="" className="w-9 h-9 rounded-full border border-cyan-500/30" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold truncate">
+                    {[u.firstName, u.lastName].filter(Boolean).join(" ") || "—"}
+                    {u.label ? (
+                      <span className="ml-2 text-[9px] px-1.5 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30">
+                        {u.label}
                       </span>
-                      {u.badge ? (
-                        <span className="shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-violet-600 text-white">
-                          {u.label || u.badge}
-                        </span>
-                      ) : null}
-                    </p>
-                    <p className="text-zinc-500 text-xs truncate">{u.email}</p>
-                    <p className="text-zinc-600 text-[10px] font-mono">{u.id}</p>
-                  </div>
-                  {u.banned ? (
-                    <button
-                      type="button"
-                      onClick={() => banUser(u.id, false)}
-                      className="flex items-center gap-1 text-xs text-emerald-400"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Unban
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => banUser(u.id, true)}
-                      className="flex items-center gap-1 text-xs text-red-400"
-                    >
-                      <Ban className="w-3.5 h-3.5" /> Ban
-                    </button>
-                  )}
+                    ) : null}
+                  </p>
+                  <p className="text-[10px] text-zinc-500 truncate">{u.email}</p>
                 </div>
-
-                <div className="flex flex-wrap gap-1 mt-2">
-                  {BADGE_PRESETS.map((p) => (
+                <div className="flex flex-wrap gap-1">
+                  {BADGE_PRESETS.map((b) => (
                     <button
-                      key={p.badge || "clear"}
+                      key={b.badge || "clear"}
                       type="button"
-                      onClick={() => setBadge(u.id, p.badge, p.label)}
-                      className={
-                        "text-[10px] font-bold px-2 py-1 rounded-md border " +
-                        ((u.badge || "") === (p.badge || "")
-                          ? "border-violet-500 bg-violet-600 text-white"
-                          : "border-white/10 bg-zinc-800 text-zinc-200 hover:bg-violet-600/40")
-                      }
+                      className="text-[9px] px-1.5 py-0.5 rounded border border-white/10 hover:border-fuchsia-400/40"
+                      onClick={() => void setBadge(u.id, b.badge, b.label)}
                     >
-                      {p.label}
+                      {b.label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    className={neon.btnDanger}
+                    onClick={() => void banUser(u.id, !u.banned)}
+                  >
+                    <Ban className="w-3 h-3" /> {u.banned ? "Unban" : "Ban"}
+                  </button>
                 </div>
               </div>
             ))}
           </div>
         )}
 
+        {/* ── SUPPORT ── */}
         {tab === "support" && (
-          <div className="space-y-3">
-            <p className="text-sm text-zinc-400">Support tickets — reply and lock when done.</p>
+          <div className={neon.card + " p-2"}>
             <AdminSupport />
           </div>
         )}
-      
+      </div>
+
+      {/* Endpoint modal — same idea as Download quality picker */}
       {providerModal && (
-        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-950 p-5 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-fuchsia-500/30 bg-[#0a0a14] p-5 space-y-4 shadow-[0_0_40px_rgba(217,70,239,0.2)]">
             <div className="flex items-center justify-between">
-              <p className="font-semibold text-white">
-                Choose endpoint — {providerModal === "movie" ? "Movies" : "Series"}
+              <p className="font-bold text-cyan-100 tracking-wide">
+                Select endpoint — {providerModal === "movie" ? "Movies" : "Series"}
               </p>
-              <button
-                type="button"
-                className="text-zinc-500 text-sm"
-                onClick={() => setProviderModal(null)}
-              >
+              <button type="button" className="text-zinc-500 text-sm" onClick={() => setProviderModal(null)}>
                 Close
               </button>
             </div>
-            <p className="text-xs text-zinc-500">
-              Pick endpoint (or All). Then Start — crawler chains on fail.
-            </p>
+            <p className="text-xs text-zinc-500">Chain on fail when you pick All.</p>
             <div className="grid grid-cols-1 gap-2">
               {(providerModal === "movie" ? MOVIE_PROVIDERS : SERIES_PROVIDERS).map((pr) => {
                 const selected =
-                  providerModal === "movie"
-                    ? movieProvider === pr.id
-                    : seriesProvider === pr.id;
+                  providerModal === "movie" ? movieProvider === pr.id : seriesProvider === pr.id;
                 return (
                   <button
                     key={pr.id}
                     type="button"
                     onClick={() =>
-                      providerModal === "movie"
-                        ? setMovieProvider(pr.id)
-                        : setSeriesProvider(pr.id)
+                      providerModal === "movie" ? setMovieProvider(pr.id) : setSeriesProvider(pr.id)
                     }
                     className={`rounded-xl border px-4 py-3 text-left transition ${
                       selected
-                        ? "border-primary bg-primary/15 text-white"
-                        : "border-white/10 bg-zinc-900 text-zinc-300"
+                        ? "border-fuchsia-400 bg-fuchsia-500/15 text-white shadow-[0_0_16px_rgba(217,70,239,0.25)]"
+                        : "border-white/10 bg-zinc-900/80 text-zinc-300"
                     }`}
                   >
                     <div className="font-semibold text-sm">{pr.label}</div>
-                    <div className="text-[10px] text-zinc-500">{pr.id}</div>
+                    <div className="text-[10px] text-zinc-500 font-mono">{pr.id}</div>
                   </button>
                 );
               })}
@@ -1181,15 +912,13 @@ export function Admin() {
                 setProviderModal(null);
                 void startCrawl(kind === "series" ? "tv" : "movie");
               }}
-              className="w-full rounded-full bg-primary hover:bg-primary/90 py-3 text-sm font-bold text-white"
+              className={neon.btn + " w-full py-3.5"}
             >
-              Start
+              Start crawl
             </button>
           </div>
         </div>
       )}
-
-</div>
     </div>
   );
 }
