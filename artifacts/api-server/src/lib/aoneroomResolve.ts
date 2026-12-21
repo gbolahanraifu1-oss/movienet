@@ -1,0 +1,219 @@
+/**
+ * Direct aoneroom / VideoDownloader resolve on the API server.
+ * Works when movie VPS is offline as long as Mongo has subjectId+detailPath
+ * or we can search by title.
+ */
+import crypto from "node:crypto";
+
+const BASE =
+  process.env.AONEROOM_API_BASE ||
+  "https://h5-api.aoneroom.com/wefeed-h5api-bff";
+const REFERER =
+  process.env.AONEROOM_REFERER || "https://videodownloader.site/";
+
+function makeClientToken(): string {
+  const ts = Math.floor(Date.now() / 1000);
+  const rev = String(ts).split("").reverse().join("");
+  const hash = crypto.createHash("md5").update(rev).digest("hex");
+  return `${ts},${hash}`;
+}
+
+function headers(): Record<string, string> {
+  return {
+    accept: "application/json",
+    "content-type": "application/json",
+    "x-source": "downloader",
+    "x-request-lang": "en",
+    "x-client-info": JSON.stringify({
+      timezone: process.env.TZ || "Africa/Lagos",
+    }),
+    "X-Caller-Source": "movienet-api",
+    "X-Client-Token": makeClientToken(),
+    Referer: REFERER,
+    Origin: REFERER.replace(/\/$/, ""),
+    "User-Agent":
+      "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+  };
+}
+
+function norm(s: string): string {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/['']/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function pickSubject(items: any[], title: string): any | null {
+  if (!Array.isArray(items) || !items.length) return null;
+  const n = norm(title);
+  const nTokens = n.split(" ").filter((w) => w.length > 1);
+  let best: any = null;
+  let bestScore = -1;
+  for (const it of items) {
+    const t = norm(it.title || it.name || "");
+    if (!t) continue;
+    let score = 0;
+    if (t === n) score = 100;
+    else if (t.startsWith(n) || n.startsWith(t)) score = 85;
+    else {
+      const b = t.split(" ").filter((w) => w.length > 1);
+      const inter = b.filter((w) => nTokens.includes(w)).length;
+      const union = new Set([...nTokens, ...b]).size || 1;
+      const jaccard = inter / union;
+      if (inter < Math.min(2, nTokens.length) && jaccard < 0.6) continue;
+      score = Math.round(jaccard * 80) + inter * 5;
+      score -= Math.abs(b.length - nTokens.length) * 3;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = it;
+    }
+  }
+  if (bestScore < 50) return null;
+  return best;
+}
+
+async function apiCall(path: string, opts: RequestInit & { timeout?: number } = {}): Promise<any> {
+  const url = path.startsWith("http") ? path : `${BASE}${path}`;
+  const res: any = await fetch(url, {
+    ...opts,
+    headers: { ...headers(), ...(opts.headers as any) },
+    signal: AbortSignal.timeout(opts.timeout || 25000),
+  } as any);
+  const json: any = await res.json().catch(() => ({}));
+  if (!res.ok || (json.code != null && json.code !== 0)) {
+    throw new Error(json.message || json.reason || `aoneroom ${res.status}`);
+  }
+  return json.data != null ? json.data : json;
+}
+
+export async function resolveAoneroomDirect(opts: {
+  title?: string;
+  subjectId?: string;
+  detailPath?: string;
+  season?: string | number;
+  episode?: string | number;
+  subjectType?: string | number;
+}): Promise<{
+  ok: boolean;
+  success: boolean;
+  error?: string;
+  title?: string;
+  download?: string | null;
+  preferred?: any;
+  qualities?: any[];
+  captions?: any[];
+  subjectId?: string;
+  detailPath?: string;
+  source?: string;
+  mode?: string;
+  via?: string;
+}> {
+  const se = Number(opts.season || 0) || 0;
+  const ep = Number(opts.episode || 0) || 0;
+  let subjectId = opts.subjectId ? String(opts.subjectId) : "";
+  let detailPath = opts.detailPath ? String(opts.detailPath) : "";
+  let matchedTitle = opts.title || "";
+
+  // Search by title if ids missing
+  if ((!subjectId || !detailPath) && opts.title) {
+    const subjectType =
+      opts.subjectType != null
+        ? Number(opts.subjectType)
+        : se || ep
+          ? 2
+          : 0;
+    const data = await apiCall("/subject/search", {
+      method: "POST",
+      body: JSON.stringify({
+        keyword: String(opts.title).trim(),
+        page: 1,
+        perPage: 15,
+        subjectType: subjectType === 2 ? 2 : 0,
+      }),
+    });
+    const list = data?.items || data?.list || [];
+    const hit = pickSubject(list, opts.title);
+    if (!hit) {
+      return { ok: false, success: false, error: "title_mismatch_or_not_found", via: "direct" };
+    }
+    subjectId = String(hit.subjectId || hit.id || "");
+    detailPath = String(hit.detailPath || hit.path || "");
+    matchedTitle = hit.title || opts.title;
+  }
+
+  if (!subjectId) {
+    return { ok: false, success: false, error: "missing_subjectId", via: "direct" };
+  }
+
+  const q = new URLSearchParams({
+    subjectId,
+    se: String(se),
+    ep: String(ep),
+    detailPath: detailPath || "",
+    "supportCodecs[h264]": "1",
+  });
+  const dl = await apiCall(`/subject/download?${q.toString()}`, { method: "GET" });
+
+  const qualities = (dl?.downloads || [])
+    .filter(
+      (d: any) =>
+        d && d.url && !d.vipLocked && [360, 480].includes(Number(d.resolution))
+    )
+    .map((d: any) => ({
+      resolution: Number(d.resolution),
+      format: d.format || "MP4",
+      size: Number(d.size) || 0,
+      url: d.url,
+    }));
+
+  // Prefer largest free; soft-skip trailers under 70MB for movies (not series eps)
+  const MIN = 70 * 1024 * 1024;
+  let preferred: any = null;
+  let best = 0;
+  for (const qy of qualities) {
+    const sz = Number(qy.size) || 0;
+    if (sz >= best) {
+      best = sz;
+      preferred = qy;
+    }
+  }
+  if (!preferred) preferred = qualities.find((x: any) => x.resolution === 480) || qualities[0];
+  if (!preferred?.url) {
+    return {
+      ok: false,
+      success: false,
+      error: "no_free_quality",
+      subjectId,
+      detailPath,
+      via: "direct",
+    };
+  }
+  if (!(se || ep) && best > 0 && best < MIN) {
+    return {
+      ok: false,
+      success: false,
+      error: `too_small_${(best / (1024 * 1024)).toFixed(1)}MB`,
+      subjectId,
+      detailPath,
+      via: "direct",
+    };
+  }
+
+  return {
+    ok: true,
+    success: true,
+    title: matchedTitle,
+    download: preferred.url,
+    preferred,
+    qualities,
+    captions: (dl?.captions || []).filter((c: any) => c?.url),
+    subjectId,
+    detailPath,
+    source: "VideoDownloader",
+    mode: "direct",
+    via: "direct",
+  };
+}
