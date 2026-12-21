@@ -434,6 +434,30 @@ router.post("/admin/crawler/start", requireAdmin, async (req: any, res: any) => 
   }
 });
 
+
+/** POST /api/admin/crawler/migrate-local { type: movie|tv } → VPS /admin/mongo-migrate-local */
+router.post("/admin/crawler/migrate-local", requireAdmin, async (req: any, res: any) => {
+  try {
+    let type = String(req.body?.type || "movie").toLowerCase();
+    if (type === "series") type = "tv";
+    const secret = vpsSecret();
+    if (!secret) {
+      res.status(500).json({ ok: false, error: "API_SECRET not configured" });
+      return;
+    }
+    const q = `/admin/mongo-migrate-local?secret=${encodeURIComponent(secret)}`;
+    const { ok, status, data, base } = await vpsFetch(q, type);
+    res.status(ok ? 200 : status || 502).json({
+      ok: !!(ok && (data?.ok !== false)),
+      ...(data || {}),
+      routedTo: base,
+      type,
+    });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "migrate failed" });
+  }
+});
+
 router.post("/admin/crawler/stop", requireAdmin, async (req: any, res: any) => {
   try {
     let type = String(req.body?.type || req.query?.type || "").toLowerCase();
@@ -814,6 +838,35 @@ router.post("/admin/crawler/refresh-expired", requireAdmin, async (req: any, res
 });
 
 /** GET /api/admin/mongo-status — Mongo connected badge */
+
+/** GET /api/admin/mongo-purge-old-fz?secret=VPS_SECRET — old FZ only in Mongo */
+
+router.post("/admin/mongo-purge-old-fz", requireAdmin, async (_req: any, res: any) => {
+  try {
+    const { purgeOldFzFromMongo } = await import("../lib/mongoCache.js");
+    const r = await purgeOldFzFromMongo();
+    res.json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "purge failed" });
+  }
+});
+
+router.get("/admin/mongo-purge-old-fz", async (req: any, res: any) => {
+  const secret = String(req.query?.secret || req.headers["x-vps-secret"] || "");
+  const expected = vpsSecret();
+  if (!expected || secret !== expected) {
+    res.status(401).json({ ok: false, error: "unauthorized — use ?secret= your VPS/API secret" });
+    return;
+  }
+  try {
+    const { purgeOldFzFromMongo } = await import("../lib/mongoCache.js");
+    const r = await purgeOldFzFromMongo();
+    res.json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "purge failed" });
+  }
+});
+
 router.get("/admin/mongo-status", requireAdmin, async (_req: any, res: any) => {
   try {
     const { pingMongo } = await import("../lib/mongoCache.js");
