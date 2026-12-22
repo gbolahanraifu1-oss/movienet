@@ -861,13 +861,21 @@ export function registerMedia(app: any): void {
         return;
       }
       const ct = upstream.headers.get("content-type") || "application/octet-stream";
-      // Host returned landing page (downloadwella "Create download link") — never save as .mp4
-      if (/text\/html|application\/xhtml/i.test(ct) || /text\/html/i.test(filename)) {
+      if (/text\/html|application\/xhtml|application\/json|text\/plain/i.test(ct)) {
         res.status(410).json({
           success: false,
-          error: "link_expired_html",
+          error: "link_expired_or_blocked",
           message:
-            "This file host returned a webpage instead of a video. The direct link expired — use Request or wait for a cache refresh.",
+            "Host did not return a video file (page/json). Link expired or blocked — open Download again for a fresh link.",
+        });
+        return;
+      }
+      const upLen = Number(upstream.headers.get("content-length") || 0);
+      if (upLen > 0 && upLen < 50000) {
+        res.status(410).json({
+          success: false,
+          error: "file_too_small",
+          message: "Upstream file too small to be a movie — link likely expired. Try Download again.",
         });
         return;
       }
