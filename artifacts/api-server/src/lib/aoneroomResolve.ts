@@ -1,7 +1,6 @@
 /**
  * Direct aoneroom / VideoDownloader resolve on the API server.
- * Works when movie VPS is offline as long as Mongo has subjectId+detailPath
- * or we can search by title.
+ * Works when movie VPS is offline — signs fresh CDN links via X-Client-Token.
  */
 import crypto from "node:crypto";
 
@@ -75,15 +74,14 @@ function pickSubject(items: any[], title: string): any | null {
   return best;
 }
 
-async function apiCall(
-  path: string,
-  opts: {
-    method?: string;
-    body?: any;
-    headers?: Record<string, string>;
-    timeout?: number;
-  } = {}
-): Promise<any> {
+type ApiOpts = {
+  method?: string;
+  body?: string;
+  timeout?: number;
+  headers?: Record<string, string>;
+};
+
+async function apiCall(path: string, opts: ApiOpts = {}): Promise<any> {
   const url = path.startsWith("http") ? path : `${BASE}${path}`;
   const res: any = await fetch(url, {
     method: opts.method || "GET",
@@ -126,7 +124,6 @@ export async function resolveAoneroomDirect(opts: {
   let detailPath = opts.detailPath ? String(opts.detailPath) : "";
   let matchedTitle = opts.title || "";
 
-  // Search by title if ids missing
   if ((!subjectId || !detailPath) && opts.title) {
     const subjectType =
       opts.subjectType != null
@@ -178,7 +175,6 @@ export async function resolveAoneroomDirect(opts: {
       url: d.url,
     }));
 
-  // Prefer largest free; soft-skip trailers under 70MB for movies (not series eps)
   const MIN = 70 * 1024 * 1024;
   let preferred: any = null;
   let best = 0;
