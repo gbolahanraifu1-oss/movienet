@@ -58,7 +58,8 @@ function pad2(n: string | number) {
  * Always one extension — never .mp4.mkv
  */
 function videoFilename(
-  title: string, { quality: opts?: {
+  title: string,
+  opts?: {
     quality?: number | string | null;
     format?: string | null;
     season?: string | number | null;
@@ -68,13 +69,18 @@ function videoFilename(
 ) {
   const o = opts || {};
   let base = fileBase(title);
-  const se = o.season != null && String(o.season).trim() !== "" ? pad2(o.season) : "";
-  const ep = o.episode != null && String(o.episode).trim() !== "" ? pad2(o.episode) : "";
+  const se =
+    o.season != null && String(o.season).trim() !== "" ? pad2(o.season) : "";
+  const ep =
+    o.episode != null && String(o.episode).trim() !== "" ? pad2(o.episode) : "";
   if (se && ep) {
     base = `${base}.S${se}E${ep}`;
     const et = fileBase(String(o.episodeTitle || ""));
-    // keep ep title only if short and not repeating show name
-    if (et && et.length <= 24 && !base.toLowerCase().includes(et.toLowerCase().slice(0, format: 8, season, episode }))) {
+    if (
+      et &&
+      et.length <= 24 &&
+      !base.toLowerCase().includes(et.toLowerCase().slice(0, 8))
+    ) {
       base = `${base}.${et}`;
     }
   }
