@@ -1,6 +1,5 @@
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { UserDock } from "./UserDock";
-import { SupportBubble } from "./SupportBubble";
 import { Link, useLocation } from "wouter";
 import { Show, useUser, useClerk } from "@clerk/react";
 import { Search, Popcorn, Flame, Calendar, Trophy, PlaySquare, Menu, X, User } from "lucide-react";
@@ -220,7 +219,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             {/* Brand */}
             <div className="flex flex-col items-center md:items-start gap-3">
               <div className="flex items-center gap-2">
-                <img src="/logo.svg" alt="MovieNet" className="w-7 h-7" />
+                <img src="/logo.png" alt="MovieNet" className="w-7 h-7" />
                 <span className="font-display font-bold text-lg text-white">Movie<span className="text-primary">Net</span></span>
               </div>
               <p className="text-xs text-zinc-500 max-w-[220px] text-center md:text-left leading-relaxed">
@@ -284,7 +283,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </div>
       </footer>
       <UserDock />
-      <SupportBubble />
     </div>
   );
 }
