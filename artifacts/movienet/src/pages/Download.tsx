@@ -35,15 +35,17 @@ function bumpGuestDownload() {
 }
 
 function fileBase(title: string) {
-  const base = String(title || "download")
-    .replace(/[_]+/g, " ")
-    .replace(/[^\w.\-\s]+/g, "")
-    .trim()
-    .replace(/\s+/g, ".")
-    .replace(/\.{2,}/g, ".")
-    .replace(/^\.|\.$/g, "")
-    .slice(0, 60);
-  return base || "download";
+  return (
+    String(title || "download")
+      .replace(/['']/g, "")
+      .replace(/&/g, "and")
+      .replace(/[^\w\s.\-]+/g, " ")
+      .trim()
+      .replace(/\s+/g, ".")
+      .replace(/\.+/g, ".")
+      .replace(/^\.|\.$/g, "")
+      .slice(0, 48) || "download"
+  );
 }
 
 function pad2(n: string | number) {
@@ -51,12 +53,7 @@ function pad2(n: string | number) {
   return x < 10 ? `0${x}` : String(x);
 }
 
-/**
- * Professional short names:
- *   Movie:  The.Bone.Collector.480p.MovieNet.mp4
- *   Series: Supernatural.S01E01.MovieNet.mp4
- * Always one extension — never .mp4.mkv
- */
+/** Short useful names: Supernatural.S01E01.MovieNet.mp4 · Dune.Part.Three.360p.MovieNet.mp4 */
 function videoFilename(
   title: string,
   opts?: {
@@ -64,7 +61,7 @@ function videoFilename(
     format?: string | null;
     season?: string | number | null;
     episode?: string | number | null;
-    episodeTitle?: string | null;
+    episodeTitle?: string | null; // ignored — keep names short
   }
 ) {
   const o = opts || {};
@@ -73,24 +70,11 @@ function videoFilename(
     o.season != null && String(o.season).trim() !== "" ? pad2(o.season) : "";
   const ep =
     o.episode != null && String(o.episode).trim() !== "" ? pad2(o.episode) : "";
-  if (se && ep) {
-    base = `${base}.S${se}E${ep}`;
-    const et = fileBase(String(o.episodeTitle || ""));
-    if (
-      et &&
-      et.length <= 24 &&
-      !base.toLowerCase().includes(et.toLowerCase().slice(0, 8))
-    ) {
-      base = `${base}.${et}`;
-    }
-  }
-  if (o.quality != null && o.quality !== "") {
-    base = `${base}.${o.quality}p`;
-  }
-  base = `${base}.MovieNet`;
+  if (se && ep) base = `${base}.S${se}E${ep}`;
+  if (o.quality != null && o.quality !== "") base = `${base}.${o.quality}p`;
   const fmt = String(o.format || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "");
-  const ext = fmt === "mkv" ? "mkv" : fmt === "webm" ? "webm" : "mp4";
-  return `${base}.${ext}`.replace(/\.{2,}/g, ".");
+  const ext = fmt === "mkv" ? "mkv" : "mp4";
+  return `${base}.MovieNet.${ext}`.replace(/\.+/g, ".");
 }
 
 
@@ -252,44 +236,51 @@ export function DownloadPage() {
   }, [status]);
 
     async function safeProxyDownload(proxyUrl: string, filename: string) {
-    // Probe with GET range / GET — HEAD often fails on CDN proxy
-    try {
-      const probe = await fetch(proxyUrl, {
-        credentials: "include",
-        method: "GET",
-        headers: { Range: "bytes=0-64" },
-        signal: AbortSignal.timeout(20000),
-      });
-      const ct = (probe.headers.get("content-type") || "").toLowerCase();
-      if (ct.includes("application/json")) {
-        const j = await probe.json().catch(() => ({} as any));
-        if (j?.redirect && /^https?:\/\//i.test(String(j.redirect))) {
-          // CDN blocked server proxy (426) — open signed URL in browser
-          const a = document.createElement("a");
-          a.href = String(j.redirect);
-          a.rel = "noopener";
-          a.download = filename || "video.mp4";
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          return;
+    // Probe first — never let the browser save a JSON error as .mp4 (0.11 KB junk)
+    const probe = await fetch(proxyUrl, {
+      credentials: "include",
+      method: "GET",
+      headers: { Range: "bytes=0-1023" },
+      signal: AbortSignal.timeout(25000),
+    });
+    const ct = (probe.headers.get("content-type") || "").toLowerCase();
+    const cr = probe.headers.get("content-range") || "";
+    const cl = probe.headers.get("content-length");
+    const fullFromRange = (() => {
+      const m = /\/(\d+)\s*$/.exec(cr);
+      return m ? Number(m[1]) : 0;
+    })();
+    const declared = fullFromRange || (cl ? Number(cl) : 0);
+
+    if (ct.includes("application/json") || ct.includes("text/html") || ct.includes("text/plain")) {
+      const j = await probe.json().catch(async () => {
+        const txt = await probe.text().catch(() => "");
+        try {
+          return JSON.parse(txt);
+        } catch {
+          return { error: txt.slice(0, 120) || `Upstream ${probe.status}` };
         }
-        throw new Error(j?.message || j?.error || `Upstream ${j?.status || probe.status}`);
+      });
+      if (j?.redirect && /^https?:\/\//i.test(String(j.redirect))) {
+        throw new Error("CDN blocked proxy — reopen Download to get a fresh signed link");
       }
-      if (!probe.ok && probe.status !== 206 && probe.status !== 200) {
-        if (probe.status === 429) throw new Error("CDN rate limit (429). Wait and retry.");
-        throw new Error(`Upstream ${probe.status}`);
-      }
-    } catch (e: any) {
-      if (e?.name === "TimeoutError") {
-        /* continue */
-      } else if (/429|Upstream|expired|webpage|proxy_blocked/i.test(String(e?.message || ""))) {
-        throw e;
-      }
+      throw new Error(
+        j?.message || j?.error || j?.hint || `Download failed (${probe.status || "error"})`
+      );
     }
+    if (!probe.ok && probe.status !== 206 && probe.status !== 200) {
+      if (probe.status === 429) throw new Error("CDN rate limit (429). Wait and retry.");
+      throw new Error(`Upstream ${probe.status}`);
+    }
+    // Reject tiny "files" (error bodies mislabeled as video)
+    if (declared > 0 && declared < 50_000) {
+      throw new Error("Invalid file from host (too small). Link may be expired — try Download again.");
+    }
+
+    // Browser native download (no blob buffer)
     const a = document.createElement("a");
     a.href = proxyUrl;
-    a.setAttribute("download", filename || "video.mp4");
+    a.setAttribute("download", filename || "video.MovieNet.mp4");
     a.rel = "noopener";
     document.body.appendChild(a);
     a.click();
@@ -324,11 +315,37 @@ export function DownloadPage() {
     try {
       // Movie path with user-picked quality
       if (isMovie && qualities.length && pickQ != null) {
-        const q = qualities.find((x) => x.resolution === pickQ) || qualities[0];
+        let q = qualities.find((x) => x.resolution === pickQ) || qualities[0];
         if (!q?.url) throw new Error("No quality selected");
-        const fn = fileBase(resolvedTitle);
+        // Fresh sign — cached CDN URLs expire and become 0.11KB junk files
+        try {
+          const rq = new URLSearchParams();
+          rq.set("title", resolvedTitle || cleanTitle);
+          rq.set("provider", "aoneroom");
+          if (isMovie) rq.set("subjectType", "1");
+          const rr = await fetch(`/api/media/resolve?${rq.toString()}`);
+          const rd = await rr.json().catch(() => ({}));
+          const fresh: Quality[] = Array.isArray(rd?.qualities)
+            ? rd.qualities.filter((x: Quality) => x?.url)
+            : [];
+          const match =
+            fresh.find((x) => x.resolution === pickQ) ||
+            fresh.find((x) => x.resolution === q.resolution) ||
+            fresh[0];
+          if (match?.url) q = match;
+        } catch {
+          /* use existing q */
+        }
         setFinalUrl(secureUrl(q.url));
-        await downloadUrlFile(q.url, videoFilename(resolvedTitle, { quality: q.resolution, format: q.format, season, episode }));
+        await downloadUrlFile(
+          q.url,
+          videoFilename(resolvedTitle, {
+            quality: q.resolution,
+            format: q.format,
+            season,
+            episode,
+          })
+        );
         if (pickCap) {
           const cap = captions.find((c) => c.lan === pickCap);
           if (cap?.url) {
