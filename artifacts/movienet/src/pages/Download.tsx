@@ -36,20 +36,55 @@ function bumpGuestDownload() {
 
 function fileBase(title: string) {
   const base = String(title || "download")
-    .replace(/[^\w.\-]+/g, "_")
-    .slice(0, 80);
+    .replace(/[_]+/g, " ")
+    .replace(/[^\w.\-\s]+/g, "")
+    .trim()
+    .replace(/\s+/g, ".")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^\.|\.$/g, "")
+    .slice(0, 60);
   return base || "download";
 }
 
-/** Always one extension: .mp4 or .mkv or .srt — never .mp4.mkv */
-function videoFilename(title: string, quality?: number | string | null, format?: string | null) {
-  const base = fileBase(title);
-  const fmt = String(format || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "");
-  const ext = fmt === "mkv" ? "mkv" : fmt === "webm" ? "webm" : "mp4";
-  if (quality != null && quality !== "") {
-    return `${base}.${quality}p.${ext}`;
+function pad2(n: string | number) {
+  const x = Math.max(0, parseInt(String(n || "0"), 10) || 0);
+  return x < 10 ? `0${x}` : String(x);
+}
+
+/**
+ * Professional short names:
+ *   Movie:  The.Bone.Collector.480p.MovieNet.mp4
+ *   Series: Supernatural.S01E01.MovieNet.mp4
+ * Always one extension — never .mp4.mkv
+ */
+function videoFilename(
+  title: string, { quality: opts?: {
+    quality?: number | string | null;
+    format?: string | null;
+    season?: string | number | null;
+    episode?: string | number | null;
+    episodeTitle?: string | null;
   }
-  return `${base}.${ext}`;
+) {
+  const o = opts || {};
+  let base = fileBase(title);
+  const se = o.season != null && String(o.season).trim() !== "" ? pad2(o.season) : "";
+  const ep = o.episode != null && String(o.episode).trim() !== "" ? pad2(o.episode) : "";
+  if (se && ep) {
+    base = `${base}.S${se}E${ep}`;
+    const et = fileBase(String(o.episodeTitle || ""));
+    // keep ep title only if short and not repeating show name
+    if (et && et.length <= 24 && !base.toLowerCase().includes(et.toLowerCase().slice(0, format: 8, season, episode }))) {
+      base = `${base}.${et}`;
+    }
+  }
+  if (o.quality != null && o.quality !== "") {
+    base = `${base}.${o.quality}p`;
+  }
+  base = `${base}.MovieNet`;
+  const fmt = String(o.format || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const ext = fmt === "mkv" ? "mkv" : fmt === "webm" ? "webm" : "mp4";
+  return `${base}.${ext}`.replace(/\.{2,}/g, ".");
 }
 
 
@@ -210,30 +245,39 @@ export function DownloadPage() {
     return () => clearInterval(t);
   }, [status]);
 
-  async function safeProxyDownload(proxyUrl: string, filename: string) {
-    // Never buffer full video in JS (mobile hangs at 200 + 100s). Browser downloads via navigation.
-    // Optional short HEAD probe for clear errors (ignore if HEAD unsupported).
+    async function safeProxyDownload(proxyUrl: string, filename: string) {
+    // Probe with GET range / GET — HEAD often fails on CDN proxy
     try {
       const probe = await fetch(proxyUrl, {
         credentials: "include",
-        method: "HEAD",
-        signal: AbortSignal.timeout(12000),
+        method: "GET",
+        headers: { Range: "bytes=0-64" },
+        signal: AbortSignal.timeout(20000),
       });
       const ct = (probe.headers.get("content-type") || "").toLowerCase();
-      if (probe.ok && (ct.includes("application/json") || ct.includes("text/html"))) {
-        throw new Error("Link expired or host returned a webpage");
-      }
-      if (!probe.ok && probe.status !== 405 && probe.status !== 501) {
-        // 405 = HEAD not allowed — still try download
-        if (probe.status === 429) throw new Error("CDN rate limit (429). Wait and retry.");
-        if (probe.status >= 400 && probe.status !== 405) {
-          throw new Error(`Upstream ${probe.status}`);
+      if (ct.includes("application/json")) {
+        const j = await probe.json().catch(() => ({} as any));
+        if (j?.redirect && /^https?:\/\//i.test(String(j.redirect))) {
+          // CDN blocked server proxy (426) — open signed URL in browser
+          const a = document.createElement("a");
+          a.href = String(j.redirect);
+          a.rel = "noopener";
+          a.download = filename || "video.mp4";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          return;
         }
+        throw new Error(j?.message || j?.error || `Upstream ${j?.status || probe.status}`);
+      }
+      if (!probe.ok && probe.status !== 206 && probe.status !== 200) {
+        if (probe.status === 429) throw new Error("CDN rate limit (429). Wait and retry.");
+        throw new Error(`Upstream ${probe.status}`);
       }
     } catch (e: any) {
       if (e?.name === "TimeoutError") {
-        /* continue to download attempt */
-      } else if (/429|expired|webpage|Upstream/i.test(String(e?.message || ""))) {
+        /* continue */
+      } else if (/429|Upstream|expired|webpage|proxy_blocked/i.test(String(e?.message || ""))) {
         throw e;
       }
     }
@@ -278,13 +322,13 @@ export function DownloadPage() {
         if (!q?.url) throw new Error("No quality selected");
         const fn = fileBase(resolvedTitle);
         setFinalUrl(secureUrl(q.url));
-        await downloadUrlFile(q.url, videoFilename(resolvedTitle, q.resolution, q.format));
+        await downloadUrlFile(q.url, videoFilename(resolvedTitle, { quality: q.resolution, format: q.format, season, episode }));
         if (pickCap) {
           const cap = captions.find((c) => c.lan === pickCap);
           if (cap?.url) {
             await downloadUrlFile(
               cap.url,
-              `${fn}.${cap.lan || "sub"}.srt`
+              `${fileBase(resolvedTitle)}${season && episode ? `.S${String(season).padStart(2,"0")}E${String(episode).padStart(2,"0")}` : ""}.${cap.lan || "sub"}.MovieNet.srt`
             ).catch(() => {
               /* subtitle optional */
             });
@@ -373,10 +417,10 @@ export function DownloadPage() {
       const proxy =
         (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
         `/api/proxy-download?url=${encodeURIComponent(direct)}&filename=${encodeURIComponent(
-          videoFilename(data?.title || cleanTitle, null, data?.format)
+          videoFilename(data?.title || cleanTitle, { quality: null, format: data?.format, season, episode })
         )}&source=${encodeURIComponent(scraperSource)}`;
       try {
-        await safeProxyDownload(proxy, videoFilename(data?.title || cleanTitle, null, data?.format));
+        await safeProxyDownload(proxy, videoFilename(data?.title || cleanTitle, { quality: null, format: data?.format, season, episode }));
       } catch {
         openDirect(direct);
       }
