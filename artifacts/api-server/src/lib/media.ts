@@ -802,17 +802,51 @@ export function registerMedia(app: any): void {
         upstream = await fetch(raw, {
           headers: {
             "User-Agent":
-              "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
-            Referer: referer,
+              "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+            Referer: "https://videodownloader.site/",
             Origin: "https://videodownloader.site",
             Accept: "*/*",
+            "Accept-Language": "en-US,en;q=0.9",
+            Connection: "keep-alive",
           },
           signal: AbortSignal.timeout(180000),
           redirect: "follow",
         } as any);
       }
+      // Retry once without Origin on 426
+      if (upstream && (upstream.status === 426 || upstream.status === 403)) {
+        try {
+          upstream = await fetch(raw, {
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              Referer: "https://videodownloader.site/",
+              Accept: "*/*",
+            },
+            signal: AbortSignal.timeout(180000),
+            redirect: "follow",
+          } as any);
+        } catch {
+          /* keep previous */
+        }
+      }
       if (!upstream || !upstream.ok) {
         const st = upstream?.status || 502;
+        // 426/403 on CDN: signed link often still works as browser navigation
+        if (
+          isAoneroomCdn(raw) &&
+          (st === 426 || st === 403 || st === 401)
+        ) {
+          res.status(200).json({
+            success: false,
+            error: "proxy_blocked",
+            status: st,
+            redirect: raw,
+            message:
+              "CDN blocked server proxy — use client redirect to signed URL",
+          });
+          return;
+        }
         res.status(st).json({
           success: false,
           error: "Upstream download failed",
@@ -820,7 +854,9 @@ export function registerMedia(app: any): void {
           hint:
             st === 429
               ? "CDN rate limit — wait 1–2 min and retry"
-              : "Link may be expired; open Download again to re-resolve",
+              : st === 426
+                ? "CDN requires browser download — retry from quality picker"
+                : "Link may be expired; open Download again to re-resolve",
         });
         return;
       }
@@ -836,10 +872,14 @@ export function registerMedia(app: any): void {
         return;
       }
       res.setHeader("Content-Type", ct.includes("html") ? "application/octet-stream" : ct);
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${filename.replace(/"/g, "")}"`
-      );
+      {
+        const safe = filename.replace(/[\r\n"]/g, "").slice(0, 180) || "video.mp4";
+        const star = encodeURIComponent(safe);
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${safe}"; filename*=UTF-8''${star}`
+        );
+      }
       res.setHeader("Cache-Control", "no-store");
       const len =
         upstream.headers.get("content-length") ||
