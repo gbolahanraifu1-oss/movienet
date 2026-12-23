@@ -710,13 +710,34 @@ export function registerMedia(app: any): void {
       res.setHeader("Content-Disposition", "inline");
       res.setHeader("Cache-Control", "public, max-age=300");
       res.setHeader("Access-Control-Allow-Origin", "*");
-      const len =
+      let len: string | null =
         upstream.headers.get("content-length") ||
         (() => {
           const cr = upstream.headers.get("content-range");
           const m = cr && /\/(\d+)\s*$/.exec(cr);
           return m ? m[1] : null;
         })();
+      // CDN often omits Content-Length (chunked) — use quality size from resolve
+      if (!len && knownSize > 0) len = String(knownSize);
+      if (!len) {
+        try {
+          const head = await fetch(raw, {
+            method: "HEAD",
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
+              Referer: referer,
+              Origin: "https://videodownloader.site",
+            },
+            signal: AbortSignal.timeout(12000),
+            redirect: "follow",
+          } as any);
+          const hl = head.headers.get("content-length");
+          if (hl && Number(hl) > 0) len = hl;
+        } catch {
+          /* ignore */
+        }
+      }
       if (len) {
         res.setHeader("Content-Length", len);
         res.setHeader("Accept-Ranges", "bytes");
@@ -765,6 +786,8 @@ export function registerMedia(app: any): void {
       .replace(/[^\w.\-]+/g, "_")
       .slice(0, 120) || "video.mp4";
     const source = normalizeSource(req.query?.source || "movie");
+    // Known size from aoneroom/quality list (bytes) — fills Content-Length when CDN omits it
+    const knownSize = Math.max(0, parseInt(String(req.query?.size || "0"), 10) || 0);
     const referer = cdnReferer(
       raw,
       String(req.query?.referer || "").trim() || undefined
@@ -837,13 +860,13 @@ export function registerMedia(app: any): void {
           isAoneroomCdn(raw) &&
           (st === 426 || st === 403 || st === 401)
         ) {
-          res.status(200).json({
+          // Do NOT return raw CDN for browser navigation (Chrome SSL / unsafe warnings)
+          res.status(st).json({
             success: false,
             error: "proxy_blocked",
             status: st,
-            redirect: raw,
             message:
-              "CDN blocked server proxy — use client redirect to signed URL",
+              "CDN blocked server proxy. Tap Download again for a fresh signed link — download stays on MovieNet.",
           });
           return;
         }
@@ -889,13 +912,34 @@ export function registerMedia(app: any): void {
         );
       }
       res.setHeader("Cache-Control", "no-store");
-      const len =
+      let len: string | null =
         upstream.headers.get("content-length") ||
         (() => {
           const cr = upstream.headers.get("content-range");
           const m = cr && /\/(\d+)\s*$/.exec(cr);
           return m ? m[1] : null;
         })();
+      // CDN often omits Content-Length (chunked) — use quality size from resolve
+      if (!len && knownSize > 0) len = String(knownSize);
+      if (!len) {
+        try {
+          const head = await fetch(raw, {
+            method: "HEAD",
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
+              Referer: referer,
+              Origin: "https://videodownloader.site",
+            },
+            signal: AbortSignal.timeout(12000),
+            redirect: "follow",
+          } as any);
+          const hl = head.headers.get("content-length");
+          if (hl && Number(hl) > 0) len = hl;
+        } catch {
+          /* ignore */
+        }
+      }
       if (len) {
         res.setHeader("Content-Length", len);
         res.setHeader("Accept-Ranges", "bytes");
