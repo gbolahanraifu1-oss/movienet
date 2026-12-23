@@ -85,20 +85,23 @@ function secureUrl(url: string) {
   return u;
 }
 
-/** Open real CDN link only — never third-party site pages. */
-function openDirect(url: string) {
+/** True host "create download link" pages only (Nkiri / FZ / DownloadWella / Sabishare). */
+function isCreateLinkLanding(url: string) {
+  return /downloadwella|sabishare|wideshares|thenkiri|nkiri\.|thefzmovies|fzmovies/i.test(
+    String(url || "")
+  );
+}
+
+/**
+ * Never open CDN / MP4 hosts in a new tab (Chrome SSL / unsafe warnings).
+ * Direct files → always same-origin /api/proxy-download.
+ * Landing create-link pages → same tab only when no direct file URL exists.
+ */
+function openLandingOnly(url: string) {
   const href = secureUrl(url);
-  if (!href) return;
-  // Never send the browser to CDN or third-party hosts — proxy only
-  if (
-    /videodownloader\.site|downloadwella\.com|thefzmovies\.com|hakunaymatata\.com|aoneroom\.com/i.test(
-      href
-    )
-  ) {
-    return;
-  }
-  const w = window.open(href, "_blank", "noopener,noreferrer");
-  if (!w) window.location.href = href;
+  if (!href || !isCreateLinkLanding(href)) return false;
+  window.location.assign(href);
+  return true;
 }
 
 type Quality = {
@@ -261,8 +264,10 @@ export function DownloadPage() {
           return { error: txt.slice(0, 120) || `Upstream ${probe.status}` };
         }
       });
-      if (j?.redirect && /^https?:\/\//i.test(String(j.redirect))) {
-        throw new Error("CDN blocked proxy — reopen Download to get a fresh signed link");
+      if (j?.error === "proxy_blocked" || j?.redirect) {
+        throw new Error(
+          "CDN blocked the server proxy. Tap Download again for a fresh signed link — file stays on MovieNet (no unsafe browser page)."
+        );
       }
       throw new Error(
         j?.message || j?.error || j?.hint || `Download failed (${probe.status || "error"})`
@@ -287,22 +292,31 @@ export function DownloadPage() {
     a.remove();
   }
 
-  async function downloadUrlFile(url: string, filename: string) {
+  async function downloadUrlFile(
+    url: string,
+    filename: string,
+    sizeBytes?: number | null
+  ) {
     const href = secureUrl(url);
     if (!href) throw new Error("No file url");
     if (/videodownloader\.site/i.test(href)) {
       throw new Error("Refusing host website — expected CDN file");
     }
+    const sizeQ =
+      sizeBytes && Number(sizeBytes) > 0
+        ? `&size=${encodeURIComponent(String(Math.floor(Number(sizeBytes))))}`
+        : "";
     const proxy = `/api/proxy-download?url=${encodeURIComponent(href)}&filename=${encodeURIComponent(
       filename
-    )}&source=${encodeURIComponent(scraperSource)}`;
+    )}&source=${encodeURIComponent(scraperSource)}${sizeQ}`;
     try {
       await safeProxyDownload(proxy, filename);
     } catch (e: any) {
       const msg = e?.message || "Download failed";
       if (/429|too many/i.test(msg)) {
-        throw new Error("CDN rate limit (429). Wait a minute and try again — file is proxied, do not open CDN link.");
+        throw new Error("CDN rate limit (429). Wait a minute and try again — stays on MovieNet proxy.");
       }
+      // Never openDirect / new tab — that triggers Chrome cert / unsafe pages
       throw e;
     }
   }
@@ -344,7 +358,8 @@ export function DownloadPage() {
             format: q.format,
             season,
             episode,
-          })
+          }),
+          q.size
         );
         if (pickCap) {
           const cap = captions.find((c) => c.lan === pickCap);
@@ -403,16 +418,20 @@ export function DownloadPage() {
         data?.sources?.[0]?.url ||
         "";
 
-      // Landing host (Nkiri / NetNaija / FZ) — open create-download page
+      // Landing ONLY for create-download hosts (FZ / Nkiri / DownloadWella / Sabishare)
+      // Direct MP4/CDN never navigates the browser (avoids Chrome SSL / unsafe warnings)
       const land =
-        data?.landing ||
         data?.downloadwellaUrl ||
-        data?.pageUrl ||
-        (downloadUrl && /downloadwella|thenkiri|netnaija|thefzmovies/i.test(String(downloadUrl))
-          ? downloadUrl
-          : null);
-      if (land && !/\.(mp4|mkv|webm)(\?|$)/i.test(String(land))) {
-        window.location.href = String(land);
+        data?.landing ||
+        (data?.pageUrl && isCreateLinkLanding(String(data.pageUrl)) ? data.pageUrl : null) ||
+        (downloadUrl && isCreateLinkLanding(String(downloadUrl)) ? downloadUrl : null);
+      const looksDirectFile =
+        downloadUrl &&
+        !isCreateLinkLanding(String(downloadUrl)) &&
+        (/\.(mp4|mkv|webm)(\?|$)/i.test(String(downloadUrl)) ||
+          /hakunaymatata|bcdnw|cloudfront|cdn\./i.test(String(downloadUrl)));
+      if (land && !looksDirectFile && !/\.(mp4|mkv|webm)(\?|$)/i.test(String(land))) {
+        openLandingOnly(String(land));
         setStatus("done");
         return;
       }
@@ -431,22 +450,25 @@ export function DownloadPage() {
       setResolvedTitle(data?.title || cleanTitle);
       const fn = fileBase(data?.title || cleanTitle);
 
-      if (/videodownloader\.site|downloadwella\.com/i.test(direct)) {
+      if (isCreateLinkLanding(direct) || /videodownloader\.site/i.test(direct)) {
+        if (openLandingOnly(direct)) {
+          setStatus("done");
+          return;
+        }
         setStatus("error");
         setErrorMsg("No direct file link — try again in a moment.");
         return;
       }
 
-      const proxy =
-        (typeof data?.proxyDownload === "string" && data.proxyDownload) ||
-        `/api/proxy-download?url=${encodeURIComponent(direct)}&filename=${encodeURIComponent(
-          videoFilename(data?.title || cleanTitle, { quality: null, format: data?.format, season, episode })
-        )}&source=${encodeURIComponent(scraperSource)}`;
-      try {
-        await safeProxyDownload(proxy, videoFilename(data?.title || cleanTitle, { quality: null, format: data?.format, season, episode }));
-      } catch {
-        openDirect(direct);
-      }
+      const knownSz =
+        Number(data?.size || data?.fileSize || data?.downloadInfo?.size || 0) || 0;
+      const fnFull = videoFilename(data?.title || cleanTitle, {
+        quality: null,
+        format: data?.format,
+        season,
+        episode,
+      });
+      await downloadUrlFile(direct, fnFull, knownSz || null);
       if (!isSignedIn) bumpGuestDownload();
       setStatus("done");
     } catch (e: any) {
@@ -457,7 +479,26 @@ export function DownloadPage() {
 
   function handleOpenDownload(e?: React.MouseEvent) {
     e?.preventDefault();
-    if (finalUrl) openDirect(finalUrl);
+    if (!finalUrl) return;
+    // Landing create-link → same tab; direct files → proxy only (no Chrome SSL tab)
+    if (isCreateLinkLanding(finalUrl)) {
+      openLandingOnly(finalUrl);
+      return;
+    }
+    const q = qualities.find((x) => x.resolution === pickQ) || qualities[0];
+    void downloadUrlFile(
+      finalUrl,
+      videoFilename(resolvedTitle || cleanTitle, {
+        quality: q?.resolution,
+        format: q?.format,
+        season,
+        episode,
+      }),
+      q?.size
+    ).catch((err: any) => {
+      setStatus("error");
+      setErrorMsg(err?.message || "Download failed");
+    });
   }
 
   function handleCopy() {
