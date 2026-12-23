@@ -705,35 +705,42 @@ export function registerMedia(app: any): void {
         });
         return;
       }
-      const ct = upstream.headers.get("content-type") || "video/mp4";
+      const ct = ((upstream as any).headers?.get?.("content-type") || (upstream as any).headers?.["content-type"] || "video/mp4") as string;
       res.setHeader("Content-Type", ct);
       res.setHeader("Content-Disposition", "inline");
       res.setHeader("Cache-Control", "public, max-age=300");
       res.setHeader("Access-Control-Allow-Origin", "*");
+      const upHeaders: any = (upstream as any).headers || {};
+      const getH = (k: string) =>
+        typeof upHeaders.get === "function" ? upHeaders.get(k) : upHeaders[k];
       let len: string | null =
-        upstream.headers.get("content-length") ||
+        getH("content-length") ||
         (() => {
-          const cr = upstream.headers.get("content-range");
-          const m = cr && /\/(\d+)\s*$/.exec(cr);
+          const cr = getH("content-range");
+          const m = cr && /\/(\d+)\s*$/.exec(String(cr));
           return m ? m[1] : null;
         })();
-      // CDN often omits Content-Length (chunked) — use quality size from resolve
-      if (!len && knownSize > 0) len = String(knownSize);
+      const knownStreamSize = Math.max(
+        0,
+        parseInt(String(req.query?.size || "0"), 10) || 0
+      );
+      if (!len && knownStreamSize > 0) len = String(knownStreamSize);
       if (!len) {
         try {
-          const head = await fetch(raw, {
+          const head: any = await fetch(raw, {
             method: "HEAD",
             headers: {
               "User-Agent":
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
               Referer: referer,
-              Origin: "https://videodownloader.site",
             },
             signal: AbortSignal.timeout(12000),
             redirect: "follow",
           } as any);
-          const hl = head.headers.get("content-length");
-          if (hl && Number(hl) > 0) len = hl;
+          const hl =
+            head?.headers?.get?.("content-length") ||
+            head?.headers?.["content-length"];
+          if (hl && Number(hl) > 0) len = String(hl);
         } catch {
           /* ignore */
         }
@@ -743,14 +750,16 @@ export function registerMedia(app: any): void {
         res.setHeader("Accept-Ranges", "bytes");
       }
       res.status(200);
-      const body: any = upstream.body;
+      const body: any = (upstream as any).body;
       if (body && typeof body.getReader === "function") {
         const { Readable } = await import("node:stream");
         (Readable as any).fromWeb(body).pipe(res);
-      } else {
-        const buf = Buffer.from(await upstream.arrayBuffer());
+      } else if (typeof (upstream as any).arrayBuffer === "function") {
+        const buf = Buffer.from(await (upstream as any).arrayBuffer());
         if (!len) res.setHeader("Content-Length", String(buf.length));
         res.end(buf);
+      } else {
+        res.end();
       }
     } catch (e: any) {
       if (!res.headersSent) {
@@ -883,7 +892,7 @@ export function registerMedia(app: any): void {
         });
         return;
       }
-      const ct = upstream.headers.get("content-type") || "application/octet-stream";
+      const ct = (typeof (upstream as any).headers?.get === "function" ? (upstream as any).headers.get("content-type") : (upstream as any).headers?.["content-type"]) || "application/octet-stream";
       if (/text\/html|application\/xhtml|application\/json|text\/plain/i.test(ct)) {
         res.status(410).json({
           success: false,
@@ -893,7 +902,7 @@ export function registerMedia(app: any): void {
         });
         return;
       }
-      const upLen = Number(upstream.headers.get("content-length") || 0);
+      const upLen = Number((typeof (upstream as any).headers?.get === "function" ? (upstream as any).headers.get("content-length") : (upstream as any).headers?.["content-length"]) || 0);
       if (upLen > 0 && upLen < 50000) {
         res.status(410).json({
           success: false,
@@ -912,18 +921,19 @@ export function registerMedia(app: any): void {
         );
       }
       res.setHeader("Cache-Control", "no-store");
+      const upH: any = (upstream as any).headers || {};
+      const gh = (k: string) => (typeof upH.get === "function" ? upH.get(k) : upH[k]);
       let len: string | null =
-        upstream.headers.get("content-length") ||
+        gh("content-length") ||
         (() => {
-          const cr = upstream.headers.get("content-range");
-          const m = cr && /\/(\d+)\s*$/.exec(cr);
+          const cr = gh("content-range");
+          const m = cr && /\/(\d+)\s*$/.exec(String(cr));
           return m ? m[1] : null;
         })();
-      // CDN often omits Content-Length (chunked) — use quality size from resolve
       if (!len && knownSize > 0) len = String(knownSize);
       if (!len) {
         try {
-          const head = await fetch(raw, {
+          const head: any = await fetch(raw, {
             method: "HEAD",
             headers: {
               "User-Agent":
@@ -934,8 +944,10 @@ export function registerMedia(app: any): void {
             signal: AbortSignal.timeout(12000),
             redirect: "follow",
           } as any);
-          const hl = head.headers.get("content-length");
-          if (hl && Number(hl) > 0) len = hl;
+          const hl =
+            head?.headers?.get?.("content-length") ||
+            head?.headers?.["content-length"];
+          if (hl && Number(hl) > 0) len = String(hl);
         } catch {
           /* ignore */
         }
