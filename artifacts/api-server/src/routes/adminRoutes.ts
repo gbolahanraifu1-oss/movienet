@@ -534,7 +534,8 @@ router.get("/admin/crawler/status", requireAdmin, async (req: any, res: any) => 
         try {
           const { ok, status, data } = await vpsFetch(
             `/admin/crawl-status?secret=${encodeURIComponent(secret)}`,
-            type
+            type,
+            6000
           );
           const crawler = data?.crawler || data?.status || data || null;
           const running = !!(
@@ -800,6 +801,128 @@ router.post("/vps/fail-jobs/:id/complete", async (req: any, res: any) => {
   }
 });
 
+
+
+/* ── Festival theme (public + admin) ───────────────────────── */
+type FestivalId = "off" | "christmas" | "eid";
+type ThemeState = {
+  id: FestivalId;
+  enabled: boolean;
+  intensity: "low" | "med";
+  label: string;
+  updatedAt: string;
+  updatedBy?: string | null;
+};
+let themeMemory: ThemeState = {
+  id: "off",
+  enabled: false,
+  intensity: "med",
+  label: "Off",
+  updatedAt: new Date().toISOString(),
+  updatedBy: null,
+};
+
+async function ensureThemeTable() {
+  const p = await getPool();
+  if (!p) return;
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS site_theme (
+      id INT PRIMARY KEY DEFAULT 1,
+      theme_id TEXT NOT NULL DEFAULT 'off',
+      enabled BOOLEAN NOT NULL DEFAULT false,
+      intensity TEXT NOT NULL DEFAULT 'med',
+      label TEXT NOT NULL DEFAULT 'Off',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_by TEXT
+    );
+  `);
+  await p.query(`INSERT INTO site_theme (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+}
+
+async function loadThemeState(): Promise<ThemeState> {
+  try {
+    const p = await getPool();
+    if (!p) return themeMemory;
+    await ensureThemeTable();
+    const r = await p.query(`SELECT * FROM site_theme WHERE id = 1`);
+    const row = r.rows?.[0];
+    if (!row) return themeMemory;
+    return {
+      id: (row.theme_id === "christmas" || row.theme_id === "eid" ? row.theme_id : "off") as FestivalId,
+      enabled: !!row.enabled,
+      intensity: row.intensity === "low" ? "low" : "med",
+      label: row.label || "Off",
+      updatedAt: row.updated_at?.toISOString?.() || new Date().toISOString(),
+      updatedBy: row.updated_by || null,
+    };
+  } catch {
+    return themeMemory;
+  }
+}
+
+async function saveThemeState(next: ThemeState): Promise<ThemeState> {
+  themeMemory = next;
+  try {
+    const p = await getPool();
+    if (!p) return themeMemory;
+    await ensureThemeTable();
+    await p.query(
+      `UPDATE site_theme SET theme_id=$1, enabled=$2, intensity=$3, label=$4, updated_at=NOW(), updated_by=$5 WHERE id=1`,
+      [next.id, next.enabled, next.intensity, next.label, next.updatedBy || null]
+    );
+  } catch { /* memory */ }
+  return themeMemory;
+}
+
+router.get("/theme", async (_req: any, res: any) => {
+  try {
+    const t = await loadThemeState();
+    res.json({
+      id: t.enabled ? t.id : "off",
+      enabled: t.enabled && t.id !== "off",
+      intensity: t.intensity,
+      label: t.label,
+      updatedAt: t.updatedAt,
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || "theme failed" });
+  }
+});
+
+router.get("/admin/theme", requireAdmin, async (_req: any, res: any) => {
+  try {
+    res.json(await loadThemeState());
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || "theme failed" });
+  }
+});
+
+router.post("/admin/theme", requireAdmin, async (req: any, res: any) => {
+  try {
+    const body = req.body || {};
+    const id: FestivalId =
+      body.id === "christmas" || body.id === "eid" || body.id === "off" ? body.id : "off";
+    const enabled = id !== "off" && body.enabled !== false;
+    const intensity = body.intensity === "low" ? "low" : "med";
+    const labels: Record<FestivalId, string> = {
+      off: "Off",
+      christmas: "Christmas Winterland",
+      eid: "Eid Festival (soon)",
+    };
+    const saved = await saveThemeState({
+      id,
+      enabled,
+      intensity,
+      label: body.label || labels[id],
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.auth?.userId || null,
+    });
+    res.json(saved);
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || "theme save failed" });
+  }
+});
+
 export default router;
 
 /** POST /api/admin/crawler/expire-links — series VPS strip dead directs */
@@ -911,4 +1034,3 @@ router.post("/admin/mongo-clear-expired", requireAdmin, async (_req: any, res: a
     res.status(500).json({ ok: false, error: e.message });
   }
 });
-
