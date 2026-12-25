@@ -119,7 +119,7 @@ const neon = {
 
 export function Admin() {
   const { isLoaded, isSignedIn, userId, getToken } = useAuth();
-  const [tab, setTab] = useState<"crawler" | "mongodb" | "announcements" | "users" | "support">("crawler");
+  const [tab, setTab] = useState<"crawler" | "mongodb" | "announcements" | "users" | "support" | "theme">("crawler");
   const [me, setMe] = useState<{ userId: string | null; isAdmin: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
@@ -130,6 +130,13 @@ export function Admin() {
   const [level, setLevel] = useState("info");
   const [placement, setPlacement] = useState<"center" | "top">("center");
   const [crawl, setCrawl] = useState<CrawlerStatus | null>(null);
+  const [themeCfg, setThemeCfg] = useState<{
+    id: string;
+    enabled: boolean;
+    intensity: string;
+    label?: string;
+  }>({ id: "off", enabled: false, intensity: "med" });
+
   const [mongoStatus, setMongoStatus] = useState<{
     ok?: boolean;
     configured?: boolean;
@@ -223,6 +230,20 @@ export function Admin() {
     }
   }, [api]);
 
+  const loadTheme = useCallback(async () => {
+    try {
+      const d = await api("/api/admin/theme");
+      setThemeCfg({
+        id: d?.id || "off",
+        enabled: !!d?.enabled,
+        intensity: d?.intensity === "low" ? "low" : "med",
+        label: d?.label,
+      });
+    } catch (e: any) {
+      setErr(e?.message || "Theme load failed");
+    }
+  }, [api]);
+
   const loadUsers = useCallback(async () => {
     try {
       const d = await api("/api/admin/users");
@@ -241,6 +262,7 @@ export function Admin() {
     if (tab === "crawler" || tab === "mongodb") void loadCrawl();
     if (tab === "announcements") void loadAnns();
     if (tab === "users") void loadUsers();
+    if (tab === "theme") void loadTheme();
   }, [me, tab, loadCrawl, loadAnns, loadUsers]);
 
   useEffect(() => {
@@ -475,6 +497,7 @@ export function Admin() {
     ["announcements", "Announce", Megaphone],
     ["users", "Users", Users],
     ["support", "Support", MessageSquare],
+    ["theme", "Theme", Megaphone],
   ] as const;
 
   return (
@@ -874,7 +897,115 @@ export function Admin() {
           </div>
         )}
 
+
+        {/* ── THEME ── */}
+        {tab === "theme" && (
+          <div className="rounded-2xl border border-cyan-500/20 bg-zinc-950/80 p-5 space-y-5">
+            <div>
+              <h2 className="font-bold text-cyan-100 text-lg">Festival theme</h2>
+              <p className="text-xs text-zinc-500 mt-1">
+                UI only — snow roofs on posters, dock, ads and download buttons, plus aurora and falling crystals. No stream/proxy changes.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {(
+                [
+                  { id: "off", label: "Off", desc: "No festival overlay", disabled: false },
+                  { id: "christmas", label: "Christmas", desc: "Winterland snow + aurora", disabled: false },
+                  { id: "eid", label: "Eid (soon)", desc: "Same package later", disabled: true },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={busy || opt.disabled}
+                  onClick={() => {
+                    void (async () => {
+                      setBusy(true);
+                      setErr(null);
+                      try {
+                        const d = await api("/api/admin/theme", {
+                          method: "POST",
+                          body: JSON.stringify({
+                            id: opt.id,
+                            enabled: opt.id !== "off",
+                            intensity: themeCfg.intensity || "med",
+                          }),
+                        });
+                        setThemeCfg({
+                          id: d?.id || opt.id,
+                          enabled: !!d?.enabled,
+                          intensity: d?.intensity || "med",
+                          label: d?.label,
+                        });
+                        setOkMsg(opt.id === "off" ? "Festival theme off" : `Theme · ${d?.label || opt.label}`);
+                      } catch (e: any) {
+                        setErr(e?.message || "Theme save failed");
+                      } finally {
+                        setBusy(false);
+                      }
+                    })();
+                  }}
+                  className={
+                    (themeCfg.id === opt.id && (opt.id === "off" || themeCfg.enabled)
+                      ? "border-cyan-400/50 bg-cyan-500/10 "
+                      : "border-white/10 bg-zinc-900/60 ") +
+                    "rounded-xl border p-4 text-left transition hover:border-cyan-500/30 disabled:opacity-40"
+                  }
+                >
+                  <div className="font-semibold text-zinc-100">{opt.label}</div>
+                  <div className="text-xs text-zinc-500 mt-1">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs text-zinc-400">Snow intensity</span>
+              {(["low", "med"] as const).map((lv) => (
+                <button
+                  key={lv}
+                  type="button"
+                  disabled={busy || themeCfg.id === "off"}
+                  onClick={() => {
+                    void (async () => {
+                      setBusy(true);
+                      try {
+                        const d = await api("/api/admin/theme", {
+                          method: "POST",
+                          body: JSON.stringify({
+                            id: themeCfg.id === "off" ? "christmas" : themeCfg.id,
+                            enabled: true,
+                            intensity: lv,
+                          }),
+                        });
+                        setThemeCfg({
+                          id: d?.id || "christmas",
+                          enabled: !!d?.enabled,
+                          intensity: lv,
+                          label: d?.label,
+                        });
+                        setOkMsg(`Intensity · ${lv}`);
+                      } catch (e: any) {
+                        setErr(e?.message || "Failed");
+                      } finally {
+                        setBusy(false);
+                      }
+                    })();
+                  }}
+                  className={(themeCfg.intensity === lv ? neon.tabOn : neon.tabOff) + " text-xs px-3 py-1.5"}
+                >
+                  {lv}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-zinc-600">
+              Active: <span className="text-zinc-300">{themeCfg.label || themeCfg.id}</span>
+              {themeCfg.enabled ? " · site-wide after refresh" : ""}
+            </p>
+          </div>
+        )}
+
         {/* ── SUPPORT ── */}
+
         {tab === "support" && (
           <div className={neon.card + " p-2"}>
             <AdminSupport />
@@ -946,4 +1077,3 @@ export function Admin() {
     </div>
   );
 }
-
