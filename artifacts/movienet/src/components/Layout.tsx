@@ -1,5 +1,8 @@
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { UserDock } from "./UserDock";
+import { FestivalEffects } from "./FestivalEffects";
+// Place festival-theme.css at src/styles/festival-theme.css
+import "@/styles/festival-theme.css";
 import { Link, useLocation } from "wouter";
 import { Show, useUser, useClerk } from "@clerk/react";
 import { Search, Popcorn, Flame, Calendar, Trophy, PlaySquare, Menu, X, User } from "lucide-react";
@@ -51,6 +54,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-[100dvh] bg-background text-foreground flex flex-col relative selection:bg-primary/30 selection:text-primary">
+      <FestivalEffects />
       {/* Noise Texture Overlay */}
       <div className="fixed inset-0 z-0 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-[0.03] pointer-events-none mix-blend-overlay" />
       
