@@ -288,7 +288,7 @@ export function registerMedia(app: any): void {
           const { findCachedMedia } = await import("./mongoCache.js");
           const hit = await findCachedMedia({
             title,
-            source: "movie",
+            source: src === "series" || src === "tv" ? "series" : "movie",
             season: String(season || "1"),
             episode: String(episode || "1"),
           });
@@ -455,13 +455,15 @@ export function registerMedia(app: any): void {
       }
     }
 
-    // Movie live resolve (aoneroom) — CDN direct only, never redirect users to videodownloader.site
-    if (source === "movie" && q) {
+    // Movie + series live resolve (aoneroom) — CDN direct; series needs se/ep
+    if ((source === "movie" || source === "series" || source === "tv") && q) {
       try {
+        const isSeries = source === "series" || source === "tv";
         const out = await resolveAoneroomFromVps({
           title: q,
-          season,
-          episode: episode === "1" ? undefined : episode,
+          season: isSeries ? season || "1" : season,
+          episode: isSeries ? episode || "1" : episode === "1" ? undefined : episode,
+          subjectType: isSeries ? 2 : 1,
         });
         const preferred =
           out?.preferred ||
@@ -496,7 +498,9 @@ export function registerMedia(app: any): void {
             const { rememberAoneroomMeta } = await import("./mongoCache.js");
             void rememberAoneroomMeta({
               title: q,
-              source: "movie",
+              source: isSeries ? "series" : "movie",
+              season: isSeries ? String(season || "1") : undefined,
+              episode: isSeries ? String(episode || "1") : undefined,
               subjectId: out.subjectId,
               detailPath: out.detailPath,
               matchedTitle: out?.meta?.matchedTitle,
