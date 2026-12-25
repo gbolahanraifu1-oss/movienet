@@ -44,59 +44,50 @@ function norm(s: string): string {
     .trim();
 }
 
+function stripYear(s: string) {
+  return s.replace(/\(?\b(19|20)\d{2}\b\)?/g, " ").replace(/\s+/g, " ").trim();
+}
+
 function pickSubject(items: any[], title: string): any | null {
   if (!Array.isArray(items) || !items.length) return null;
   const n = norm(title);
-  const nTokens = n.split(" ").filter((w) => w.length > 1);
+  const nNoYear = stripYear(n);
+  const nTokens = nNoYear.split(" ").filter((w) => w.length > 1);
+  const yearWanted = (String(title).match(/\b((?:19|20)\d{2})\b/) || [])[1] || "";
   let best: any = null;
   let bestScore = -1;
   for (const it of items) {
-    const t = norm(it.title || it.name || "");
+    const raw = String(it.title || it.name || "");
+    const t = norm(raw);
     if (!t) continue;
+    const tNoYear = stripYear(t);
+    const yearHit = (raw.match(/\b((?:19|20)\d{2})\b/) || [])[1] || "";
     let score = 0;
     if (t === n) score = 100;
-    else if (t.startsWith(n) || n.startsWith(t)) score = 85;
+    else if (tNoYear === nNoYear) score = 92;
+    else if (tNoYear.startsWith(nNoYear) || nNoYear.startsWith(tNoYear)) score = 85;
     else {
-      const b = t.split(" ").filter((w) => w.length > 1);
+      const b = tNoYear.split(" ").filter((w) => w.length > 1);
       const inter = b.filter((w) => nTokens.includes(w)).length;
       const union = new Set([...nTokens, ...b]).size || 1;
       const jaccard = inter / union;
-      if (inter < Math.min(2, nTokens.length) && jaccard < 0.6) continue;
+      if (inter < Math.min(2, nTokens.length) && jaccard < 0.55) continue;
       score = Math.round(jaccard * 80) + inter * 5;
-      score -= Math.abs(b.length - nTokens.length) * 3;
+      score -= Math.abs(b.length - nTokens.length) * 2;
     }
+    // Year poster boost (Running Man(2020) vs Running Man)
+    if (yearWanted && yearHit === yearWanted) score += 15;
+    if (!yearWanted && yearHit) score += 2; // slight prefer dated catalog entries when title has no year
     if (score > bestScore) {
       bestScore = score;
       best = it;
     }
   }
-  if (bestScore < 50) return null;
+  if (bestScore < 45) return null;
   return best;
 }
 
-type ApiOpts = {
-  method?: string;
-  body?: string;
-  timeout?: number;
-  headers?: Record<string, string>;
-};
-
-async function apiCall(path: string, opts: ApiOpts = {}): Promise<any> {
-  const url = path.startsWith("http") ? path : `${BASE}${path}`;
-  const res: any = await fetch(url, {
-    method: opts.method || "GET",
-    body: opts.body,
-    headers: { ...headers(), ...(opts.headers || {}) },
-    signal: AbortSignal.timeout(opts.timeout || 25000),
-  } as any);
-  const json: any = await res.json().catch(() => ({}));
-  if (!res.ok || (json.code != null && json.code !== 0)) {
-    throw new Error(json.message || json.reason || `aoneroom ${res.status}`);
-  }
-  return json.data != null ? json.data : json;
-}
-
-export async function resolveAoneroomDirect(opts: {
+async function resolveAoneroomDirect(opts: {
   title?: string;
   subjectId?: string;
   detailPath?: string;
@@ -131,17 +122,35 @@ export async function resolveAoneroomDirect(opts: {
         : se || ep
           ? 2
           : 0;
-    const data = await apiCall("/subject/search", {
-      method: "POST",
-      body: JSON.stringify({
-        keyword: String(opts.title).trim(),
-        page: 1,
-        perPage: 15,
-        subjectType: subjectType === 2 ? 2 : 0,
-      }),
-    });
-    const list = data?.items || data?.list || [];
-    const hit = pickSubject(list, opts.title);
+    const keywords = Array.from(
+      new Set(
+        [
+          String(opts.title).trim(),
+          stripYear(String(opts.title).trim()),
+          // common VideoDownloader poster style
+          String(opts.title).trim().replace(/\s*\((19|20)\d{2}\)\s*$/, "").trim(),
+        ].filter(Boolean)
+      )
+    );
+    let hit: any = null;
+    let list: any[] = [];
+    for (const kw of keywords) {
+      const data = await apiCall("/subject/search", {
+        method: "POST",
+        body: JSON.stringify({
+          keyword: kw,
+          page: 1,
+          perPage: 20,
+          subjectType: subjectType === 2 ? 2 : 0,
+        }),
+      });
+      list = data?.items || data?.list || [];
+      hit = pickSubject(list, opts.title);
+      if (hit) break;
+      // also try matching against keyword alone
+      hit = pickSubject(list, kw);
+      if (hit) break;
+    }
     if (!hit) {
       return { ok: false, success: false, error: "title_mismatch_or_not_found", via: "direct" };
     }
