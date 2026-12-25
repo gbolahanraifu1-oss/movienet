@@ -87,7 +87,7 @@ function pickSubject(items: any[], title: string): any | null {
   return best;
 }
 
-async function resolveAoneroomDirect(opts: {
+export async function resolveAoneroomDirect(opts: {
   title?: string;
   subjectId?: string;
   detailPath?: string;
