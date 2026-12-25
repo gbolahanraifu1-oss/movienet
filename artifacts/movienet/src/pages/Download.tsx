@@ -694,7 +694,7 @@ export function DownloadPage() {
                       e.preventDefault();
                       handleOpenDownload(e);
                     }}
-                    className="flex items-center gap-2 bg-primary hover:bg-primary/90 rounded-full px-8 py-3 text-sm font-bold text-white"
+                    className="btn-download mn-snow-btn flex items-center gap-2 bg-primary hover:bg-primary/90 rounded-full px-8 py-3 text-sm font-bold text-white"
                   >
                     <Download className="w-4 h-4" /> Download file
                   </a>
