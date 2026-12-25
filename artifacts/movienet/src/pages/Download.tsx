@@ -174,9 +174,11 @@ export function DownloadPage() {
     setGate(guestCanDownload() ? "ok" : "need-auth");
   }, [isLoaded, isSignedIn]);
 
-  // Movies: load live qualities from aoneroom (CDN urls only)
+  // Movies + series: load live qualities from aoneroom (CDN urls only)
   useEffect(() => {
-    if (!isMovie || gate !== "ok") return;
+    if (gate !== "ok") return;
+    // anime keeps classic path for now
+    if (!isMovie && scraperSource !== "series") return;
     let cancelled = false;
     (async () => {
       setStatus("loading");
@@ -184,6 +186,11 @@ export function DownloadPage() {
       try {
         const q = new URLSearchParams();
         q.set("title", cleanTitle);
+        q.set("source", isMovie ? "movie" : "series");
+        if (!isMovie) {
+          if (season) q.set("season", String(season));
+          if (episode) q.set("episode", String(episode));
+        }
         const res = await fetch(`/api/media/resolve?${q.toString()}`);
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
@@ -216,7 +223,7 @@ export function DownloadPage() {
     return () => {
       cancelled = true;
     };
-  }, [isMovie, gate, cleanTitle]);
+  }, [isMovie, gate, cleanTitle, season, episode, scraperSource]);
 
   // 5s timer then fetch (series/anime classic, or movie after pick confirm)
   useEffect(() => {
@@ -327,8 +334,8 @@ export function DownloadPage() {
     setElapsed(0);
 
     try {
-      // Movie path with user-picked quality
-      if (isMovie && qualities.length && pickQ != null) {
+      // Movie + series path with user-picked quality (aoneroom)
+      if (qualities.length && pickQ != null && scraperSource !== "anime") {
         let q = qualities.find((x) => x.resolution === pickQ) || qualities[0];
         if (!q?.url) throw new Error("No quality selected");
         // Fresh sign — cached CDN URLs expire and become 0.11KB junk files
@@ -336,7 +343,12 @@ export function DownloadPage() {
           const rq = new URLSearchParams();
           rq.set("title", resolvedTitle || cleanTitle);
           rq.set("provider", "aoneroom");
-          if (isMovie) rq.set("subjectType", "1");
+          rq.set("source", isMovie ? "movie" : "series");
+          rq.set("subjectType", isMovie ? "1" : "2");
+          if (!isMovie) {
+            if (season) rq.set("season", String(season));
+            if (episode) rq.set("episode", String(episode));
+          }
           const rr = await fetch(`/api/media/resolve?${rq.toString()}`);
           const rd = await rr.json().catch(() => ({}));
           const fresh: Quality[] = Array.isArray(rd?.qualities)
@@ -714,10 +726,10 @@ export function DownloadPage() {
                       onClick={() => {
                         startedRef.current = false;
                         setSeconds(COUNTDOWN);
-                        if (isMovie) setStatus("loading");
+                        if (isMovie || scraperSource === "series") setStatus("loading");
                         else setStatus("countdown");
                         // remount movie resolve
-                        if (isMovie) {
+                        if (isMovie || scraperSource === "series") {
                           setQualities([]);
                           window.location.reload();
                         }
