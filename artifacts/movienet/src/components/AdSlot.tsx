@@ -64,7 +64,7 @@ export function AdSlot({
         {label}
       </p>
       <div
-        className="ad-slot flex justify-center min-h-[250px] rounded-lg border border-zinc-800 bg-zinc-900/40 overflow-hidden"
+        data-ad className="ad-slot flex justify-center min-h-[250px] rounded-lg border border-zinc-800 bg-zinc-900/40 overflow-hidden"
         data-ad-slot="adsterra-300x250"
       >
         <div ref={boxRef} id={slotId} className="flex justify-center items-start w-[300px] min-h-[250px]" />
