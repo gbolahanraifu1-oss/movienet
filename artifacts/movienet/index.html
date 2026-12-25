@@ -8,33 +8,46 @@
       name="description"
       content="MovieNet is a free, fast movie and series discovery hub. Browse movies, K-Drama, anime, and more — stream or download without a subscription."
     />
+    <link rel="canonical" href="https://movienet.dpdns.org/" />
+
+    <!-- Open Graph (WhatsApp / Telegram / Facebook / Discord) -->
     <meta property="og:site_name" content="MovieNet" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://movienet.dpdns.org/" />
     <meta property="og:title" content="MovieNet — Movies, Series & Anime" />
     <meta
       property="og:description"
       content="Free movie & series discovery. Stream and download titles you care about — no subscription required."
     />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://movienet.dpdns.org/" />
-    <meta property="og:image" content="https://movienet.dpdns.org/logo.png" />
+    <!-- Absolute HTTPS image — required for link previews -->
+    <meta property="og:image" content="https://movienet.dpdns.org/logo.png?v=3" />
+    <meta property="og:image:secure_url" content="https://movienet.dpdns.org/logo.png?v=3" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="512" />
     <meta property="og:image:height" content="512" />
-    <meta property="og:image:alt" content="MovieNet" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:image:alt" content="MovieNet logo" />
+
+    <!-- Twitter / X — summary fits square logo better than large_image -->
+    <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="MovieNet — Movies, Series & Anime" />
     <meta
       name="twitter:description"
       content="Free movie & series discovery. Stream and download — no subscription required."
     />
-    <meta name="twitter:image" content="https://movienet.dpdns.org/logo.png" />
-    <link rel="icon" type="image/png" href="/logo.png" />
+    <meta name="twitter:image" content="https://movienet.dpdns.org/logo.png?v=3" />
+    <meta name="twitter:image:alt" content="MovieNet logo" />
+
+    <!-- Icons -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/logo.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/logo.png" />
     <link rel="apple-touch-icon" href="/logo.png" />
-      <!-- Adsterra Popunder -->
-    <script data-cfasync="false" src="https://aarems.org/1/29fa8b17ce7ea51c7ac72120bfda818a"></script>
+    <meta name="theme-color" content="#0a0a0f" />
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <!-- Ads after content so crawlers read meta first -->
+    <script data-cfasync="false" src="https://aarems.org/1/29fa8b17ce7ea51c7ac72120bfda818a"></script>
   </body>
 </html>
