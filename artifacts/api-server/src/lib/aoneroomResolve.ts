@@ -35,6 +35,25 @@ function headers(): Record<string, string> {
   };
 }
 
+async function apiCall(
+  path: string,
+  opts: { method?: string; body?: string; timeout?: number } = {}
+): Promise<any> {
+  const url = path.startsWith("http") ? path : `${BASE}${path}`;
+  const method = (opts.method || "GET").toUpperCase();
+  const res = await fetch(url, {
+    method,
+    headers: headers(),
+    body: method === "GET" || method === "HEAD" ? undefined : opts.body,
+    signal: AbortSignal.timeout(opts.timeout || 25000),
+  } as RequestInit);
+  const json: any = await res.json().catch(() => ({}));
+  if (!res.ok || (json.code != null && json.code !== 0)) {
+    throw new Error(json.message || json.reason || `aoneroom ${res.status}`);
+  }
+  return json.data != null ? json.data : json;
+}
+
 function norm(s: string): string {
   return String(s || "")
     .toLowerCase()
@@ -44,8 +63,11 @@ function norm(s: string): string {
     .trim();
 }
 
-function stripYear(s: string) {
-  return s.replace(/\(?\b(19|20)\d{2}\b\)?/g, " ").replace(/\s+/g, " ").trim();
+function stripYear(s: string): string {
+  return String(s || "")
+    .replace(/\(?\b(19|20)\d{2}\b\)?/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function pickSubject(items: any[], title: string): any | null {
@@ -75,9 +97,8 @@ function pickSubject(items: any[], title: string): any | null {
       score = Math.round(jaccard * 80) + inter * 5;
       score -= Math.abs(b.length - nTokens.length) * 2;
     }
-    // Year poster boost (Running Man(2020) vs Running Man)
     if (yearWanted && yearHit === yearWanted) score += 15;
-    if (!yearWanted && yearHit) score += 2; // slight prefer dated catalog entries when title has no year
+    if (!yearWanted && yearHit) score += 2;
     if (score > bestScore) {
       bestScore = score;
       best = it;
@@ -127,13 +148,14 @@ export async function resolveAoneroomDirect(opts: {
         [
           String(opts.title).trim(),
           stripYear(String(opts.title).trim()),
-          // common VideoDownloader poster style
-          String(opts.title).trim().replace(/\s*\((19|20)\d{2}\)\s*$/, "").trim(),
+          String(opts.title)
+            .trim()
+            .replace(/\s*\((19|20)\d{2}\)\s*$/, "")
+            .trim(),
         ].filter(Boolean)
       )
     );
     let hit: any = null;
-    let list: any[] = [];
     for (const kw of keywords) {
       const data = await apiCall("/subject/search", {
         method: "POST",
@@ -144,19 +166,23 @@ export async function resolveAoneroomDirect(opts: {
           subjectType: subjectType === 2 ? 2 : 0,
         }),
       });
-      list = data?.items || data?.list || [];
+      const list = data?.items || data?.list || [];
       hit = pickSubject(list, opts.title);
       if (hit) break;
-      // also try matching against keyword alone
       hit = pickSubject(list, kw);
       if (hit) break;
     }
     if (!hit) {
-      return { ok: false, success: false, error: "title_mismatch_or_not_found", via: "direct" };
+      return {
+        ok: false,
+        success: false,
+        error: "title_mismatch_or_not_found",
+        via: "direct",
+      };
     }
     subjectId = String(hit.subjectId || hit.id || "");
     detailPath = String(hit.detailPath || hit.path || "");
-    matchedTitle = hit.title || opts.title;
+    matchedTitle = hit.title || opts.title || "";
   }
 
   if (!subjectId) {
@@ -194,7 +220,9 @@ export async function resolveAoneroomDirect(opts: {
       preferred = qy;
     }
   }
-  if (!preferred) preferred = qualities.find((x: any) => x.resolution === 480) || qualities[0];
+  if (!preferred) {
+    preferred = qualities.find((x: any) => x.resolution === 480) || qualities[0];
+  }
   if (!preferred?.url) {
     return {
       ok: false,
