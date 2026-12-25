@@ -226,7 +226,7 @@ export function UserDock() {
 
   return (
     <>
-      <div className="fixed bottom-4 inset-x-0 z-50 flex justify-center pointer-events-none px-4">
+      <div data-user-dock className="user-dock fixed bottom-4 inset-x-0 z-50 flex justify-center pointer-events-none px-4">
         <nav
           className={"pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1.5 max-w-sm w-full " + glass}
           style={{ background: "rgba(39, 39, 42, 0.92)" }}
