@@ -1,0 +1,170 @@
+/* ═══════════════════════════════════════════
+   MovieNet Festival Theme — Christmas (v1)
+   Activate: <html data-festival="christmas">
+   Admin controls /api/theme
+   ═══════════════════════════════════════════ */
+
+/* Aurora wash behind content (subtle, mobile-safe) */
+html[data-festival="christmas"] body::before {
+  content: "";
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 80% 50% at 20% -10%, rgba(34, 211, 238, 0.12), transparent 55%),
+    radial-gradient(ellipse 70% 45% at 85% 0%, rgba(168, 85, 247, 0.14), transparent 50%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(16, 185, 129, 0.08), transparent 45%);
+  animation: mn-aurora 18s ease-in-out infinite alternate;
+}
+@keyframes mn-aurora {
+  0% { opacity: 0.55; filter: hue-rotate(0deg); }
+  50% { opacity: 0.85; filter: hue-rotate(12deg); }
+  100% { opacity: 0.65; filter: hue-rotate(-8deg); }
+}
+
+/* Snow layer container (JS injects flakes) */
+#mn-festival-snow {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+}
+#mn-festival-snow .mn-flake {
+  position: absolute;
+  top: -12px;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 0 6px rgba(186, 230, 253, 0.8);
+  animation-name: mn-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  user-select: none;
+}
+@keyframes mn-fall {
+  0% { transform: translate3d(0, -10vh, 0) rotate(0deg); opacity: 0; }
+  8% { opacity: 1; }
+  100% { transform: translate3d(var(--drift, 20px), 110vh, 0) rotate(360deg); opacity: 0.35; }
+}
+
+/* ── Snow “roof” pile (top edge only — not covering the poster) ── */
+html[data-festival="christmas"] .mn-snow-roof,
+html[data-festival="christmas"] [data-poster],
+html[data-festival="christmas"] .poster-shell,
+html[data-festival="christmas"] .aspect-\[2\/3\].rounded-xl,
+html[data-festival="christmas"] .aspect-\[2\/3\].rounded-lg,
+html[data-festival="christmas"] .aspect-\[2\/3\].overflow-hidden {
+  position: relative;
+  isolation: isolate;
+}
+html[data-festival="christmas"] .mn-snow-roof::before,
+html[data-festival="christmas"] [data-poster]::before,
+html[data-festival="christmas"] .poster-shell::before,
+html[data-festival="christmas"] .aspect-\[2\/3\].rounded-xl::before,
+html[data-festival="christmas"] .aspect-\[2\/3\].rounded-lg::before,
+html[data-festival="christmas"] .aspect-\[2\/3\].overflow-hidden::before {
+  content: "";
+  position: absolute;
+  left: -2%;
+  right: -2%;
+  top: -3px;
+  height: 14px;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: 40% 40% 45% 45% / 70% 70% 30% 30%;
+  background:
+    radial-gradient(ellipse 18% 100% at 12% 100%, #fff 40%, transparent 70%),
+    radial-gradient(ellipse 22% 100% at 32% 100%, #f0f9ff 42%, transparent 72%),
+    radial-gradient(ellipse 20% 100% at 52% 100%, #fff 40%, transparent 70%),
+    radial-gradient(ellipse 24% 100% at 72% 100%, #e0f2fe 42%, transparent 72%),
+    radial-gradient(ellipse 18% 100% at 90% 100%, #fff 40%, transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(240, 249, 255, 0.75) 55%, transparent 100%);
+  box-shadow: 0 2px 6px rgba(255, 255, 255, 0.25);
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.2));
+}
+
+/* Ads — snow roof on banner shells */
+html[data-festival="christmas"] [data-ad],
+html[data-festival="christmas"] .ad-slot,
+html[data-festival="christmas"] .ad-banner {
+  position: relative;
+}
+html[data-festival="christmas"] [data-ad]::before,
+html[data-festival="christmas"] .ad-slot::before,
+html[data-festival="christmas"] .ad-banner::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  height: 12px;
+  z-index: 6;
+  pointer-events: none;
+  border-radius: 50% 50% 40% 40% / 80% 80% 20% 20%;
+  background: linear-gradient(180deg, #fff 0%, rgba(224, 242, 254, 0.9) 60%, transparent);
+}
+
+/* UserDock — snow on top of the dock bar */
+html[data-festival="christmas"] [data-user-dock],
+html[data-festival="christmas"] .user-dock,
+html[data-festival="christmas"] nav.fixed.bottom-0 {
+  position: relative;
+}
+html[data-festival="christmas"] [data-user-dock]::before,
+html[data-festival="christmas"] .user-dock::before {
+  content: "";
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: -8px;
+  height: 12px;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 50% 50% 40% 40% / 90% 90% 20% 20%;
+  background:
+    radial-gradient(ellipse 15% 100% at 10% 100%, #fff 50%, transparent 70%),
+    radial-gradient(ellipse 18% 100% at 35% 100%, #f0f9ff 50%, transparent 70%),
+    radial-gradient(ellipse 18% 100% at 60% 100%, #fff 50%, transparent 70%),
+    radial-gradient(ellipse 15% 100% at 88% 100%, #e0f2fe 50%, transparent 70%);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
+}
+
+/* Primary / download buttons — tiny snow cap */
+html[data-festival="christmas"] .mn-snow-btn,
+html[data-festival="christmas"] a[href*="download"],
+html[data-festival="christmas"] button.bg-primary,
+html[data-festival="christmas"] .btn-download {
+  position: relative;
+  overflow: visible !important;
+}
+html[data-festival="christmas"] .mn-snow-btn::before,
+html[data-festival="christmas"] button.bg-primary::before,
+html[data-festival="christmas"] .btn-download::before {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: -5px;
+  height: 8px;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #fff 0%, rgba(255, 255, 255, 0.55) 100%);
+  opacity: 0.9;
+}
+
+/* Soft festive border glow on cards */
+html[data-festival="christmas"] .rounded-xl.border {
+  box-shadow: 0 0 0 1px rgba(254, 243, 199, 0.08), 0 8px 24px rgba(15, 23, 42, 0.35);
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  html[data-festival="christmas"] body::before {
+    animation: none;
+  }
+  #mn-festival-snow .mn-flake {
+    animation: none;
+    display: none;
+  }
+}
