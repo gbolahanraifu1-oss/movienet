@@ -41,7 +41,7 @@ async function apiCall(
 ): Promise<any> {
   const url = path.startsWith("http") ? path : `${BASE}${path}`;
   const method = (opts.method || "GET").toUpperCase();
-  const res = await fetch(url, {
+  const res: any = await fetch(url, {
     method,
     headers: headers(),
     body: method === "GET" || method === "HEAD" ? undefined : opts.body,
