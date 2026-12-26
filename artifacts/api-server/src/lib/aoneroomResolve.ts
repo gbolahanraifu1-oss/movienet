@@ -140,10 +140,10 @@ function isRealMedia(d: any): boolean {
 }
 
 export type AoneroomResolveOpts = {
-  title: string;
+  title?: string;
   season?: string | number;
   episode?: string | number;
-  subjectType?: number;
+  subjectType?: number | string;
   subjectId?: string;
   detailPath?: string;
 };
@@ -155,16 +155,17 @@ export async function resolveAoneroomDirect(opts: AoneroomResolveOpts): Promise<
   try {
     let subjectId = opts.subjectId ? String(opts.subjectId) : "";
     let detailPath = opts.detailPath ? String(opts.detailPath) : "";
-    let matchedTitle = opts.title || "";
+    let matchedTitle = opts.title || opts.subjectId || "";
 
     if (!subjectId) {
+      const baseTitle = String(opts.title || "").trim();
+      if (!baseTitle && !subjectId) {
+        return { ok: false, success: false, error: "missing_title", via: "direct" };
+      }
       const keywords = [
-        opts.title,
-        String(opts.title || "").replace(/\s*\((19|20)\d{2}\)\s*$/g, "").trim(),
-        String(opts.title || "")
-          .replace(/:/g, " ")
-          .replace(/\s+/g, " ")
-          .trim(),
+        baseTitle,
+        baseTitle.replace(/\s*\((19|20)\d{2}\)\s*$/g, "").trim(),
+        baseTitle.replace(/:/g, " ").replace(/\s+/g, " ").trim(),
       ].filter((v, i, a) => v && a.indexOf(v) === i);
 
       let hit: any = null;
