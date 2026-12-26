@@ -417,22 +417,69 @@ export function registerMedia(app: any): void {
           episode,
         });
         if (hit) {
+          let dl = hit.download || (hit.data as any)?.download || null;
+          let epPage =
+            (hit.data as any)?.episodeUrl ||
+            (hit.data as any)?.pageUrl ||
+            (hit.data as any)?.cacheDownload ||
+            null;
+          const isTvSeriesPage = (u: string) =>
+            /tvseries\.in|episode\.php\?fileid=/i.test(String(u || ""));
+          // Stale or page-only links: ask series VPS for a fresh direct
+          if (
+            (source === "series" || source === "tv") &&
+            (isTvSeriesPage(String(dl || "")) ||
+              isTvSeriesPage(String(epPage || "")) ||
+              !dl ||
+              /tvseries\.in/i.test(String(dl)))
+          ) {
+            try {
+              const sbase = scraperFor("series");
+              if (sbase) {
+                const params = new URLSearchParams();
+                params.set("q", q);
+                params.set("source", "series");
+                params.set("season", String(season || "1"));
+                params.set("episode", String(episode || "1"));
+                params.set("mode", "download");
+                if (epPage) params.set("episodeUrl", String(epPage));
+                if (SECRET) params.set("secret", SECRET);
+                const rr: any = await fetch(`${sbase}/api/download?${params}`, {
+                  signal: AbortSignal.timeout(50000),
+                } as any);
+                const jd: any = await rr.json().catch(() => ({}));
+                const fresh =
+                  jd?.download ||
+                  jd?.downloadInfo?.url ||
+                  jd?.sources?.[0]?.url ||
+                  null;
+                if (fresh && !isTvSeriesPage(String(fresh))) {
+                  dl = fresh;
+                } else if (jd?.episodeUrl) {
+                  epPage = jd.episodeUrl;
+                }
+              }
+            } catch (re: any) {
+              console.warn("[media] series refresh", re?.message || re);
+            }
+          }
           const payload = normalizePayload(
             {
               success: true,
               ...(hit.data || {}),
-              download: hit.download,
+              download: dl,
+              episodeUrl: epPage,
               stream: hit.stream,
-              mode: hit.mode,
+              mode: hit.mode || (isTvSeriesPage(String(dl || "")) ? "redirect" : "direct"),
               cached: true,
               mongo: true,
-              source: hit.source,
+              source: hit.source || "tvseries",
             },
             q
           );
           (payload as any).mongo = true;
           (payload as any).cached = true;
-          if (payload.download && typeof payload.download === "string") {
+          if (payload.download && typeof payload.download === "string" && !isTvSeriesPage(payload.download)) {
             const fn = String(payload.title || q || "video")
               .replace(/[^\w.\-]+/g, "_")
               .slice(0, 80);
@@ -446,8 +493,21 @@ export function registerMedia(app: any): void {
             success: true,
             download: !!payload.download,
           });
-          res.json(payload);
-          return;
+          // If still only episode page, fall through to VPS full scrape
+          if (
+            payload.download &&
+            !isTvSeriesPage(String(payload.download)) &&
+            (payload.success || payload.download)
+          ) {
+            res.json(payload);
+            return;
+          }
+          if (epPage && !payload.download) {
+            // keep falling through
+          } else if (payload.download && !isTvSeriesPage(String(payload.download))) {
+            res.json(payload);
+            return;
+          }
         }
       } catch (e: any) {
         // Mongo optional — fall through to VPS
@@ -455,15 +515,15 @@ export function registerMedia(app: any): void {
       }
     }
 
-    // Movie + series live resolve (aoneroom) — CDN direct; series needs se/ep
-    if ((source === "movie" || source === "series" || source === "tv") && q) {
+    // Movie live resolve (aoneroom) only — series has no free aoneroom catalog right now
+    if (source === "movie" && q) {
       try {
-        const isSeries = source === "series" || source === "tv";
+        const isSeries = false;
         const out = await resolveAoneroomFromVps({
           title: q,
-          season: isSeries ? season || "1" : season,
-          episode: isSeries ? episode || "1" : episode === "1" ? undefined : episode,
-          subjectType: isSeries ? 2 : 1,
+          season,
+          episode: episode === "1" ? undefined : episode,
+          subjectType: 1,
         });
         const preferred =
           out?.preferred ||
@@ -1003,4 +1063,3 @@ export function registerMedia(app: any): void {
     }
   });
 }
-
