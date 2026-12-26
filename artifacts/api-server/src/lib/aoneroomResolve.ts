@@ -47,12 +47,12 @@ async function apiCall(
 ): Promise<any> {
   const url = path.startsWith("http") ? path : `${BASE}${path}`;
   const method = (opts.method || "GET").toUpperCase();
-  const res = await fetch(url, {
+  const res: any = await fetch(url, {
     method,
     headers: headers(),
     body: method === "GET" || method === "HEAD" ? undefined : opts.body,
     signal: AbortSignal.timeout(opts.timeout || 25000),
-  } as RequestInit);
+  } as any);
   if (res.status === 404) {
     throw new Error(`aoneroom 404 ${path.split("?")[0]} — check AONEROOM_API_BASE (use h5-api, not mobile)`);
   }
@@ -240,7 +240,7 @@ export async function resolveAoneroomDirect(opts: {
     }));
 
   // Prefer 360/480 free
-  const freeRes = qualities.filter((x) => [360, 480].includes(x.resolution));
+  const freeRes = qualities.filter((x: any) => [360, 480].includes(x.resolution));
   const pool = freeRes.length ? freeRes : qualities;
 
   let preferred: any = null;
