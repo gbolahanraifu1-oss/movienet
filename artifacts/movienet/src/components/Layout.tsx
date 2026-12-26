@@ -1,5 +1,6 @@
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { UserDock } from "./UserDock";
+import { SupportBubble } from "./SupportBubble";
 import { FestivalEffects } from "./FestivalEffects";
 // Place festival-theme.css at src/styles/festival-theme.css
 import "@/styles/festival-theme.css";
@@ -287,6 +288,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </div>
       </footer>
       <UserDock />
+      <SupportBubble />
     </div>
   );
 }
