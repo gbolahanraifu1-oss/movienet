@@ -968,6 +968,33 @@ router.post("/admin/crawler/refresh-expired", requireAdmin, async (req: any, res
 
 /** GET /api/admin/mongo-purge-old-fz?secret=VPS_SECRET — old FZ only in Mongo */
 
+
+router.post("/admin/mongo-purge-fz-search", requireAdmin, async (_req: any, res: any) => {
+  try {
+    const { purgeFzSearchLandings } = await import("../lib/mongoCache.js");
+    const r = await purgeFzSearchLandings();
+    res.json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "purge failed" });
+  }
+});
+
+router.get("/admin/mongo-purge-fz-search", async (req: any, res: any) => {
+  const secret = String(req.query?.secret || req.headers["x-vps-secret"] || "");
+  const expected = vpsSecret();
+  if (!expected || secret !== expected) {
+    res.status(401).json({ ok: false, error: "unauthorized — use ?secret= your VPS/API secret" });
+    return;
+  }
+  try {
+    const { purgeFzSearchLandings } = await import("../lib/mongoCache.js");
+    const r = await purgeFzSearchLandings();
+    res.json(r);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e?.message || "purge failed" });
+  }
+});
+
 router.post("/admin/mongo-purge-old-fz", requireAdmin, async (_req: any, res: any) => {
   try {
     const { purgeOldFzFromMongo } = await import("../lib/mongoCache.js");
