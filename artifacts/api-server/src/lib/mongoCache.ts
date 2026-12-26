@@ -192,11 +192,17 @@ function toHit(doc: any, type: string): CacheHit | null {
     cached: true,
     mongo: true,
     source: doc.source || data.source || null,
-    data,
+    data: {
+      ...data,
+      season: data.season ?? doc.season,
+      episode: data.episode ?? doc.episode,
+      title: data.title || doc.titleNorm,
+    },
     download,
     stream,
     mode: stream?.mode || data.mode || null,
-  };
+    key: doc.key || null,
+  } as CacheHit;
 }
 
 /** Sports never use Mongo */
@@ -226,6 +232,28 @@ export async function findCachedMedia(opts: {
     return toHit(doc, type);
   };
 
+  const episodeMatches = (
+    hit: CacheHit | null,
+    ty: string,
+    se: string,
+    ep: string
+  ): boolean => {
+    if (!hit) return false;
+    if (ty !== "series" && ty !== "anime") return true;
+    const d: any = hit.data || {};
+    const hs = String(d.season ?? "");
+    const he = String(d.episode ?? "");
+    const key = String((hit as any).key || "");
+    const keyOk =
+      key.includes(`:ep${ep}:s${se}`) ||
+      key.includes(`:s${se}:e${ep}`) ||
+      key.includes(`s${se}e${ep}`);
+    if (hs && he) return hs === String(se) && he === String(ep);
+    if (keyOk) return true;
+    // Refuse ambiguous hits — prevents SVU S2E1 → S1E28
+    return false;
+  };
+
   // 1) Exact titleNorm as stored from key (crawler-style lowercase)
   {
     const q: Record<string, any> = { titleNorm: tk };
@@ -234,7 +262,7 @@ export async function findCachedMedia(opts: {
       q.episode = Number(episode) || episode;
     }
     const hit = await tryDoc(q);
-    if (hit) return hit;
+    if (hit && episodeMatches(hit, type, season, episode)) return hit;
   }
 
   // 2) Exact cache key (same as VPS getCacheKey)
@@ -244,7 +272,7 @@ export async function findCachedMedia(opts: {
         ? `movie:${tk}:ep:s`
         : `${type}:${tk}:ep${episode}:s${season}`;
     const hit = await tryDoc({ key });
-    if (hit) return hit;
+    if (hit && episodeMatches(hit, type, season, episode)) return hit;
   }
 
   // 3) Key prefix regex — titles with special chars
@@ -254,7 +282,7 @@ export async function findCachedMedia(opts: {
         ? `^movie:${escapeRegex(tk)}:ep`
         : `^${type}:${escapeRegex(tk)}:ep${escapeRegex(episode)}:s${escapeRegex(season)}`;
     const hit = await tryDoc({ key: new RegExp(prefix, "i") });
-    if (hit) return hit;
+    if (hit && episodeMatches(hit, type, season, episode)) return hit;
   } catch {
     /* ignore */
   }
@@ -275,12 +303,12 @@ export async function findCachedMedia(opts: {
       q.episode = Number(episode) || episode;
     }
     const hit = await tryDoc(q);
-    if (hit) return hit;
+    if (hit && episodeMatches(hit, type, season, episode)) return hit;
   } catch {
     /* ignore */
   }
 
-  // 5) Key contains folded tokens (last resort)
+  // 5) Key contains folded tokens (last resort) — ALWAYS pin season/episode for series
   if (fold.length >= 4) {
     try {
       const parts = fold.split(/\s+/).filter((p) => p.length > 1);
@@ -289,8 +317,12 @@ export async function findCachedMedia(opts: {
         const q: Record<string, any> = {
           $or: [{ key: rx }, { titleNorm: rx }],
         };
+        if (type === "series" || type === "anime") {
+          q.season = Number(season) || season;
+          q.episode = Number(episode) || episode;
+        }
         const hit = await tryDoc(q);
-        if (hit) return hit;
+        if (hit && episodeMatches(hit, type, season, episode)) return hit;
       }
     } catch {
       /* ignore */
