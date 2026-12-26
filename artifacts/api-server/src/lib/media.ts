@@ -227,7 +227,10 @@ async function resolveAoneroomFromVps(opts: {
   //    Uses Mongo subjectId/detailPath when provided, else title search.
   try {
     const { resolveAoneroomDirect } = await import("./aoneroomResolve.js");
-    const direct = await resolveAoneroomDirect(opts);
+    const direct = await resolveAoneroomDirect({
+      ...opts,
+      title: String(opts.title || opts.subjectId || ""),
+    });
     if (direct?.success && (direct.download || (direct.qualities && direct.qualities.length))) {
       return direct;
     }
