@@ -174,11 +174,10 @@ export function DownloadPage() {
     setGate(guestCanDownload() ? "ok" : "need-auth");
   }, [isLoaded, isSignedIn]);
 
-  // Movies + series: load live qualities from aoneroom (CDN urls only)
+  // Movies only: live qualities from aoneroom (series uses tvseries/mongo — no aoneroom catalog)
   useEffect(() => {
     if (gate !== "ok") return;
-    // anime keeps classic path for now
-    if (!isMovie && scraperSource !== "series") return;
+    if (!isMovie) return;
     let cancelled = false;
     (async () => {
       setStatus("loading");
@@ -186,11 +185,7 @@ export function DownloadPage() {
       try {
         const q = new URLSearchParams();
         q.set("title", cleanTitle);
-        q.set("source", isMovie ? "movie" : "series");
-        if (!isMovie) {
-          if (season) q.set("season", String(season));
-          if (episode) q.set("episode", String(episode));
-        }
+        q.set("source", "movie");
         const res = await fetch(`/api/media/resolve?${q.toString()}`);
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
@@ -223,7 +218,7 @@ export function DownloadPage() {
     return () => {
       cancelled = true;
     };
-  }, [isMovie, gate, cleanTitle, season, episode, scraperSource]);
+  }, [isMovie, gate, cleanTitle]);
 
   // 5s timer then fetch (series/anime classic, or movie after pick confirm)
   useEffect(() => {
@@ -334,8 +329,8 @@ export function DownloadPage() {
     setElapsed(0);
 
     try {
-      // Movie + series path with user-picked quality (aoneroom)
-      if (qualities.length && pickQ != null && scraperSource !== "anime") {
+      // Movie path with user-picked quality (aoneroom) — series never uses this
+      if (isMovie && qualities.length && pickQ != null) {
         let q = qualities.find((x) => x.resolution === pickQ) || qualities[0];
         if (!q?.url) throw new Error("No quality selected");
         // Fresh sign — cached CDN URLs expire and become 0.11KB junk files
@@ -485,7 +480,12 @@ export function DownloadPage() {
       setStatus("done");
     } catch (e: any) {
       setStatus("error");
-      setErrorMsg(e?.message || "Download failed");
+      const msg = String(e?.message || "Download failed");
+      setErrorMsg(
+        /failed to fetch|network|fetch failed/i.test(msg)
+          ? "Could not reach download server. Check series VPS / try again."
+          : msg
+      );
     }
   }
 
@@ -752,4 +752,3 @@ export function DownloadPage() {
     </div>
   );
 }
-
