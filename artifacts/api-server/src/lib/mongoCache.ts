@@ -745,6 +745,54 @@ export async function deleteFailJob(id: string): Promise<boolean> {
 }
 
 
+
+/** Delete FZ false landings — thefzmovies.com/search/... pages with no real host link */
+export async function purgeFzSearchLandings(): Promise<{
+  ok: boolean;
+  movies: number;
+  series: number;
+  error?: string;
+}> {
+  const database = await getMongoDb();
+  if (!database) return { ok: false, movies: 0, series: 0, error: "no mongo" };
+  try {
+    const filter = {
+      $or: [
+        { "data.pageUrl": { $regex: "thefzmovies\\.com/search/", $options: "i" } },
+        { "data.download": { $regex: "thefzmovies\\.com/search/", $options: "i" } },
+        { "data.downloadwellaUrl": { $regex: "thefzmovies\\.com/search/", $options: "i" } },
+        { pageUrl: { $regex: "thefzmovies\\.com/search/", $options: "i" } },
+        { download: { $regex: "thefzmovies\\.com/search/", $options: "i" } },
+        // search query shells
+        { "data.pageUrl": { $regex: "thefzmovies\\.com/\\?s=", $options: "i" } },
+        { "data.download": { $regex: "thefzmovies\\.com/\\?s=", $options: "i" } },
+        // marked errors that were still stored as success historically
+        { "data.error": { $regex: "false_landing_search", $options: "i" } },
+        {
+          $and: [
+            { $or: [{ source: { $regex: "FZ", $options: "i" } }, { "data.source": { $regex: "FZ", $options: "i" } }] },
+            {
+              $or: [
+                { "data.pageUrl": { $regex: "/search/", $options: "i" } },
+                { "data.download": { $regex: "/search/", $options: "i" } },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const m = await database.collection("movies").deleteMany(filter);
+    const s = await database.collection("series").deleteMany(filter);
+    return {
+      ok: true,
+      movies: m.deletedCount || 0,
+      series: s.deletedCount || 0,
+    };
+  } catch (e: any) {
+    return { ok: false, movies: 0, series: 0, error: e?.message || "purge failed" };
+  }
+}
+
 /** Delete only old fzmovies.host / FzMovies.host docs (movies + series). */
 export async function purgeOldFzFromMongo(): Promise<{
   ok: boolean;
