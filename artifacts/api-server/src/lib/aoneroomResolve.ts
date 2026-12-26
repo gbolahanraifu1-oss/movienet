@@ -34,7 +34,7 @@ function headers(): Record<string, string> {
     "User-Agent":
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
   };
-  if (String(process.env.AONEROOM_USE_BEARER || "") === "1") {
+  if (String(process.env.AONEROOM_USE_BEARER || (process.env.AONEROOM_BEARER ? "1" : "") || "") === "1") {
     const bearer = process.env.AONEROOM_BEARER || process.env.AONEROOM_TOKEN || "";
     if (bearer) {
       h.Authorization = bearer.startsWith("Bearer ") ? bearer : `Bearer ${bearer}`;
