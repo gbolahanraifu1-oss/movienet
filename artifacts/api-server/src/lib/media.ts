@@ -1,3 +1,4 @@
+/** media.ts v2.5 — series VPS http OK; honest errors; aoneroom+mongo */
 /**
  * Proxy to scraper VPS — split by source:
  *   movie  → MOVIE_API_BASE / SCRAPER_API_URL / NKIRI_API_URL
@@ -74,9 +75,31 @@ function animeBase(): string {
 }
 
 function scraperFor(source: string): string {
-  if (source === "series") return seriesBase();
+  if (source === "series") {
+    const b = seriesBase();
+    if (!b) console.warn("[media] SERIES_API_BASE empty — falling back");
+    return b;
+  }
   if (source === "anime") return animeBase();
   return movieBase();
+}
+
+
+async function fetchVpsJson(url: string, ms = 55000): Promise<{ ok: boolean; status: number; data: any; error?: string }> {
+  try {
+    const r: any = await fetch(url, { signal: AbortSignal.timeout(ms) } as any);
+    const data = await r.json().catch(() => ({}));
+    return { ok: !!r.ok, status: Number(r.status) || 0, data };
+  } catch (e: any) {
+    return {
+      ok: false,
+      status: 0,
+      data: {},
+      error: e?.name === "TimeoutError" || /abort/i.test(String(e?.message))
+        ? "vps_timeout"
+        : String(e?.message || "vps_unreachable"),
+    };
+  }
 }
 
 const SECRET =
@@ -518,15 +541,15 @@ export function registerMedia(app: any): void {
       }
     }
 
-    // Movie live resolve (aoneroom) only — series has no free aoneroom catalog right now
-    if (source === "movie" && q) {
+    // Live aoneroom resolve for movies + series (quality/subtitle path)
+    if ((source === "movie" || source === "series" || source === "tv") && q) {
       try {
-        const isSeries = false;
+        const isSeries = source === "series" || source === "tv";
         const out = await resolveAoneroomFromVps({
           title: q,
-          season,
-          episode: episode === "1" ? undefined : episode,
-          subjectType: 1,
+          season: isSeries ? season : undefined,
+          episode: isSeries ? episode : undefined,
+          subjectType: isSeries ? 2 : 1,
         });
         const preferred =
           out?.preferred ||
@@ -617,10 +640,20 @@ export function registerMedia(app: any): void {
         return;
       }
 
-      const r: any = await fetch(url, {
-        signal: AbortSignal.timeout(55000),
-      });
-      const data: any = await r.json().catch(() => ({}));
+      let r: any;
+      let data: any = {};
+      try {
+        r = await fetch(url, { signal: AbortSignal.timeout(55000) } as any);
+        data = await r.json().catch(() => ({}));
+      } catch (fe: any) {
+        res.status(502).json({
+          success: false,
+          error: fe?.name === "TimeoutError" ? "vps_timeout" : String(fe?.message || "vps_fetch_failed"),
+          routedTo: base,
+          hint: "API could not complete fetch to VPS — check firewall from Vercel to this host",
+        });
+        return;
+      }
 
       if (!r.ok && !data?.success && !data?.ok) {
         res.status(r.status || 404).json({
