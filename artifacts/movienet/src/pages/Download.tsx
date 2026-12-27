@@ -1,3 +1,4 @@
+/** MovieNet Download UI — web v2.5 (proxy keeps VPS http links; no fake VPS-down errors) */
 import { useEffect, useState, useRef } from "react";
 import { Link } from "wouter";
 import { useAuth } from "@clerk/react";
@@ -78,11 +79,9 @@ function videoFilename(
 }
 
 
+/** Keep scheme as returned by VPS/Mongo. Proxy is same-origin so HTTP CDN is fine. */
 function secureUrl(url: string) {
-  const u = String(url || "").trim();
-  if (!u) return "";
-  if (u.startsWith("http://")) return "https://" + u.slice(7);
-  return u;
+  return String(url || "").trim();
 }
 
 /** True host "create download link" pages only (Nkiri / FZ / DownloadWella / Sabishare). */
@@ -152,7 +151,7 @@ export function DownloadPage() {
   const [seconds, setSeconds] = useState(COUNTDOWN);
   const [status, setStatus] = useState<
     "loading" | "pick" | "countdown" | "preparing" | "done" | "error"
-  >(isMovie ? "loading" : "countdown");
+  >(scraperSource !== "anime" ? "loading" : "countdown");
   const [elapsed, setElapsed] = useState(0);
   const [errorMsg, setErrorMsg] = useState("");
   const [finalUrl, setFinalUrl] = useState("");
@@ -174,10 +173,10 @@ export function DownloadPage() {
     setGate(guestCanDownload() ? "ok" : "need-auth");
   }, [isLoaded, isSignedIn]);
 
-  // Movies only: live qualities from aoneroom (series uses tvseries/mongo — no aoneroom catalog)
+  // Movies + series: live qualities from aoneroom when available
   useEffect(() => {
     if (gate !== "ok") return;
-    if (!isMovie) return;
+    if (scraperSource === "anime") return;
     let cancelled = false;
     (async () => {
       setStatus("loading");
@@ -185,7 +184,11 @@ export function DownloadPage() {
       try {
         const q = new URLSearchParams();
         q.set("title", cleanTitle);
-        q.set("source", "movie");
+        q.set("source", scraperSource === "series" ? "series" : "movie");
+        if (scraperSource === "series") {
+          if (season) q.set("season", season);
+          if (episode) q.set("episode", episode);
+        }
         const res = await fetch(`/api/media/resolve?${q.toString()}`);
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
@@ -214,11 +217,13 @@ export function DownloadPage() {
       } catch {
         if (!cancelled) setStatus("countdown");
       }
-    })();
+    })().catch(() => {
+      if (!cancelled) setStatus("countdown");
+    });
     return () => {
       cancelled = true;
     };
-  }, [isMovie, gate, cleanTitle]);
+  }, [scraperSource, gate, cleanTitle, season, episode]);
 
   // 5s timer then fetch (series/anime classic, or movie after pick confirm)
   useEffect(() => {
@@ -329,8 +334,8 @@ export function DownloadPage() {
     setElapsed(0);
 
     try {
-      // Movie path with user-picked quality (aoneroom) — series never uses this
-      if (isMovie && qualities.length && pickQ != null) {
+      // Movie + series quality pick (aoneroom / live resolve)
+      if (qualities.length && pickQ != null && scraperSource !== "anime") {
         let q = qualities.find((x) => x.resolution === pickQ) || qualities[0];
         if (!q?.url) throw new Error("No quality selected");
         // Fresh sign — cached CDN URLs expire and become 0.11KB junk files
@@ -396,7 +401,7 @@ export function DownloadPage() {
       let res = await fetch(`/api/media?${q.toString()}`);
       let data = await res.json().catch(() => ({}));
 
-      if ((!res.ok || !data?.success) && scraperSource === "movie") {
+      if ((!res.ok || !data?.success) && scraperSource !== "anime") {
         const q2 = new URLSearchParams();
         q2.set("q", cleanTitle);
         q2.set("source", "movie");
@@ -444,11 +449,14 @@ export function DownloadPage() {
       }
       if (!res.ok || !data?.success || !downloadUrl) {
         setStatus("error");
-        setErrorMsg(
-          episode
-            ? "This episode isn’t available yet. Try Watch or another episode."
-            : "Download isn’t available yet. Try Request or Watch."
-        );
+        const apiErr = String(data?.error || data?.message || "").trim();
+        if (apiErr) {
+          setErrorMsg(apiErr);
+        } else if (episode) {
+          setErrorMsg("This episode isn’t available yet. Try Watch or another episode.");
+        } else {
+          setErrorMsg("Download isn’t available yet. Try Request or Watch.");
+        }
         return;
       }
 
@@ -481,11 +489,16 @@ export function DownloadPage() {
     } catch (e: any) {
       setStatus("error");
       const msg = String(e?.message || "Download failed");
-      setErrorMsg(
-        /failed to fetch|network|fetch failed/i.test(msg)
-          ? "Could not reach download server. Check series VPS / try again."
-          : msg
-      );
+      // Do NOT blame series VPS for every network blip — admin already proves VPS is up
+      if (/CDN blocked|proxy_blocked|rate limit|429/i.test(msg)) {
+        setErrorMsg(msg);
+      } else if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+        setErrorMsg(
+          "Download request failed (API or proxy). Series VPS is separate — retry; if it keeps failing, check /api/media on the web API logs."
+        );
+      } else {
+        setErrorMsg(msg);
+      }
     }
   }
 
